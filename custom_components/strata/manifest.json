@@ -1,0 +1,12 @@
+{
+  "domain": "strata",
+  "name": "Strata",
+  "version": "1.0.0",
+  "config_flow": true,
+  "iot_class": "local_polling",
+  "integration_type": "service",
+  "requirements": [],
+  "homeassistant": "2026.11.0",
+  "dependencies": ["conversation"],
+  "codeowners": []
+}

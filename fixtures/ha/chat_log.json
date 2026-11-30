@@ -1,0 +1,34 @@
+{
+  "source": "https://raw.githubusercontent.com/home-assistant/core/2026.11.0/homeassistant/components/conversation/chat_log.py",
+  "sha256": "c472733b9bc5c70b410ac58e3a8cdd29f26aa4980b43d4e36e9413c3cc553997",
+  "homeassistant": "2026.11.0",
+  "class": "ChatLog",
+  "bases": [],
+  "methods": [
+    "as_dict",
+    "continue_conversation",
+    "unresponded_tool_results",
+    "async_add_user_content",
+    "async_add_error",
+    "async_add_assistant_content_without_tools",
+    "async_add_assistant_content",
+    "async_add_delta_content_stream",
+    "_async_expand_prompt_template",
+    "async_update_llm_data",
+    "async_provide_llm_data",
+    "async_trace_turn",
+    "async_trace"
+  ],
+  "attrs": [
+    "hass",
+    "conversation_id",
+    "content",
+    "extra_system_prompt",
+    "llm_api",
+    "_llm_api_key",
+    "delta_listener",
+    "created",
+    "turn_active",
+    "turn_start"
+  ]
+}

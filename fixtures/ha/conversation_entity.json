@@ -1,0 +1,22 @@
+{
+  "source": "https://raw.githubusercontent.com/home-assistant/core/2026.11.0/homeassistant/components/conversation/entity.py",
+  "sha256": "e29e0e3775d9f7e7048f8686c79960420c7761036141886b773de25612beeb44",
+  "homeassistant": "2026.11.0",
+  "class": "ConversationEntity",
+  "bases": [
+    "RestoreEntity"
+  ],
+  "methods": [
+    "supports_streaming",
+    "state",
+    "async_internal_added_to_hass",
+    "internal_async_process",
+    "supported_languages",
+    "async_process",
+    "_async_handle_message",
+    "async_prepare"
+  ],
+  "attrs": [
+    "__last_activity"
+  ]
+}

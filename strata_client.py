@@ -1,0 +1,39 @@
+"""The testable core of the strata integration (#903), as a top-level
+import for the plain-pytest suite.
+
+The core itself is custom_components/strata/strata_client.py — that is
+the copy that ships when the integration is installed, and the glue
+imports it relatively. This module loads that same file **by path**
+under its own name, so the tests can ``import strata_client`` without
+touching the integration package's ``__init__`` (which imports
+homeassistant and is not importable without it). One file, no copy:
+whatever the tests exercise is what HA runs.
+"""
+
+import importlib.util
+import pathlib
+
+_CORE_PATH = (pathlib.Path(__file__).parent
+              / "custom_components" / "strata" / "strata_client.py")
+
+_spec = importlib.util.spec_from_file_location("strata_client_core",
+                                               _CORE_PATH)
+_core = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_core)
+
+# The public surface, re-exported by name so `strata_client.X` resolves.
+AuthError = _core.AuthError
+ConnectError = _core.ConnectError
+StrataError = _core.StrataError
+Response = _core.Response
+UrllibSession = _core.UrllibSession
+ToolCall = _core.ToolCall
+auth_headers = _core.auth_headers
+build_request = _core.build_request
+get_health = _core.get_health
+get_metrics = _core.get_metrics
+list_models = _core.list_models
+parse_response = _core.parse_response
+parse_stream = _core.parse_stream
+post_chat = _core.post_chat
+summarize = _core.summarize

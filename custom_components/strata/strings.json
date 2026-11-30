@@ -1,0 +1,104 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Strata",
+        "data": {
+          "url": "Strata URL",
+          "api_key": "API key (leave empty if the server has none)"
+        },
+        "data_description": {
+          "url": "The server's root, e.g. http://localhost:8080"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach a Strata server at that URL (GET /health failed).",
+      "auth_failed": "The server answered 401/403: it has an API key set and this request did not carry the right one."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Strata settings",
+        "data": {
+          "poll_interval": "Polling interval (seconds)",
+          "assist_endpoint": "Assist endpoint"
+        },
+        "data_description": {
+          "assist_endpoint": "Where the Assist conversation agent sends its chat requests: this Strata server's own /v1, or any OpenAI-compatible endpoint."
+        }
+      },
+      "custom": {
+        "title": "Custom OpenAI-compatible endpoint",
+        "data": {
+          "custom_base_url": "Base URL",
+          "custom_api_key": "API key (leave empty if the endpoint has none)"
+        },
+        "data_description": {
+          "custom_base_url": "The endpoint's base URL, with or without /v1, e.g. https://llm.example.net/v1"
+        }
+      },
+      "model": {
+        "title": "Assist model",
+        "data": {
+          "model": "Model"
+        },
+        "data_description": {
+          "model": "Offered from the endpoint's /v1/models."
+        }
+      },
+      "assist": {
+        "title": "Assist behaviour",
+        "data": {
+          "prompt": "Extra system prompt (optional)",
+          "llm_api": "Home Assistant tools",
+          "max_tokens": "Max tokens",
+          "temperature": "Temperature"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach that endpoint (GET /v1/models failed).",
+      "auth_failed": "The endpoint answered 401/403: it needs an API key.",
+      "no_models": "The endpoint listed no models."
+    },
+    "selector": {
+      "assist_endpoint": {
+        "option": {
+          "strata": "This Strata server (/v1)",
+          "custom": "Custom OpenAI-compatible endpoint"
+        }
+      },
+      "llm_api": {
+        "option": {
+          "assist": "Home Assistant tools (assist)",
+          "none": "No tools"
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "model": { "name": "Model" },
+      "engine_version": { "name": "Engine version" },
+      "state": { "name": "State" },
+      "drafting": { "name": "Drafting" },
+      "queued": { "name": "Queued requests" },
+      "tok_s": { "name": "Tokens per second" },
+      "tok_s_mean": { "name": "Mean tokens per second" },
+      "prefill_tok_s_mean": { "name": "Mean prefill tokens per second" },
+      "prompt_tokens": { "name": "Prompt tokens" },
+      "generated": { "name": "Generated tokens" },
+      "max_context": { "name": "Max context" },
+      "vram_free_mib": { "name": "VRAM free" },
+      "cache_parked": { "name": "Conversation cache parked" },
+      "cache_slots": { "name": "Conversation cache slots" },
+      "cache_restores": { "name": "Conversation cache restores" }
+    },
+    "binary_sensor": {
+      "up": { "name": "Up" },
+      "busy": { "name": "Busy" }
+    }
+  }
+}

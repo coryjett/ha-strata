@@ -1,0 +1,54 @@
+{
+  "_note": "Trimmed copy of the live GET /metrics captured 2026-11-30T03:04:43Z (fixtures/live/metrics.json): the engine/live/conversation_cache blocks keep their keys, requests keeps one entry, and the history/totals/hardware blocks are dropped. Summarized mid-generation by the coder's own request.",
+  "engine": {
+    "model": "qwen3.8-flash-next-iq3_s",
+    "max_context": 262144,
+    "images": true,
+    "gen": 1,
+    "version": "0.1.69",
+    "context": 262144,
+    "kv": "int8",
+    "vram_free_mib": 1555,
+    "arena_mib": 47962,
+    "drafting": "mtp"
+  },
+  "live": {
+    "state": "generating",
+    "queued": 3,
+    "phase": "writing a tool call: mcp__labtools-coder__ask_researcher",
+    "prompt_tokens": 48433,
+    "prompt_read": null,
+    "prompt_total": null,
+    "generated": 8119,
+    "max_tokens": 32000,
+    "elapsed_s": 76.4,
+    "tok_s": 109.6,
+    "tok_s_mean": 109.6,
+    "prefill_tok_s_mean": 721.7,
+    "reused": 46746,
+    "tok_s_window_s": 2.0
+  },
+  "requests": [
+    {
+      "id": "3ded358523ba",
+      "time": 1796007801.164683,
+      "duration_s": 5.7,
+      "finish": "stop",
+      "prompt_tokens": 59650,
+      "reused": 59112,
+      "output_tokens": 510
+    }
+  ],
+  "conversation_cache": {
+    "enabled": true,
+    "budget_mib": 40960,
+    "slots": 16,
+    "parked": 4,
+    "bytes": 10185950512,
+    "evictions": 0,
+    "parks": 225,
+    "restores": 221,
+    "last_event": "restored",
+    "last_tokens": 46746
+  }
+}

@@ -1,0 +1,374 @@
+"""Strata's HTTP face, without Home Assistant.
+
+The testable core of the ``strata`` custom integration (issue #903):
+``/health``, ``/metrics`` and the OpenAI-compatible chat endpoint of any
+Strata server. No ``homeassistant`` imports anywhere in this file — the
+tool's suite is plain pytest with every HTTP call stubbed, and the tool
+ships no third-party requirements.
+
+It lives inside the package because installing a custom integration
+copies only ``custom_components/strata/`` into Home Assistant: this is
+the one copy that ships. The repo's top-level ``strata_client.py``
+(../../..) loads this file by path for the plain-pytest suite, so the
+glue imports ``from .strata_client import ...`` and the tests import
+``strata_client`` — one file, both sides.
+
+The session seam
+----------------
+Every network function takes a ``session``: an object with
+
+    get(url, headers=None) -> Response
+    post_json(url, payload, headers=None, stream=False) -> Response
+
+A ``Response`` has ``.status`` (int), ``.json()`` (parsed body, raising
+ValueError on a non-JSON body) and, for a streamed POST, ``.lines()``
+(an iterator over the SSE lines). ``UrllibSession`` is the default
+implementation — stdlib urllib, which is why there is no
+requirements.txt — and the tests pass a stub instead. The HA glue runs
+these functions through an executor job.
+
+Errors
+------
+``ConnectError`` for a network failure, a non-200 answer or a non-JSON
+body; ``AuthError`` for 401/403 (a Strata with an API key set). An API
+key travels only in an ``Authorization`` header: it is never part of a
+URL and never interpolated into an exception message, so it cannot leak
+through ``str(err)`` or ``repr(err)`` into a log line.
+"""
+
+import json
+import urllib.error
+import urllib.request
+
+DEFAULT_TIMEOUT = 10.0
+
+
+class StrataError(Exception):
+    """Base for everything this module raises about a Strata server."""
+
+
+class ConnectError(StrataError):
+    """Network failure, non-200 status, or a body that is not JSON."""
+
+
+class AuthError(StrataError):
+    """HTTP 401/403: the server wants an API key this request did not carry."""
+
+
+class Response:
+    """A finished HTTP answer: status plus body, parsed on demand."""
+
+    def __init__(self, status, body):
+        self.status = status
+        self._body = body
+
+    def json(self):
+        return json.loads(self._body)
+
+
+class UrllibSession:
+    """The default session: stdlib urllib, no dependencies.
+
+    HTTP 4xx/5xx is returned as a Response (the callers decide what a
+    401 means); only a failure to complete a request raises, and the
+    message names the URL and the socket-level reason — never a header,
+    so an API key cannot ride along into a log line.
+    """
+
+    def __init__(self, timeout=DEFAULT_TIMEOUT):
+        self.timeout = timeout
+
+    def get(self, url, headers=None):
+        return self._open(urllib.request.Request(
+            url, headers=dict(headers or {}), method="GET"))
+
+    def post_json(self, url, payload, headers=None, stream=False):
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={**dict(headers or {}), "Content-Type": "application/json"},
+            method="POST")
+        return self._open(req, stream=stream)
+
+    def _open(self, req, stream=False):
+        try:
+            resp = urllib.request.urlopen(req, timeout=self.timeout)
+        except urllib.error.HTTPError as err:
+            body = err.read().decode("utf-8", "replace")
+            return Response(err.code, body)
+        except (urllib.error.URLError, OSError) as err:
+            reason = getattr(err, "reason", err)
+            raise ConnectError(f"{req.full_url}: {reason}") from err
+        if stream:
+            return _StreamResponse(resp)
+        with resp:
+            return Response(resp.status, resp.read().decode("utf-8", "replace"))
+
+
+class _StreamResponse:
+    """A streaming urllib answer: the connection stays open and
+    ``.lines()`` yields decoded SSE lines until the server closes it."""
+
+    def __init__(self, resp):
+        self.status = resp.status
+        self._resp = resp
+
+    def json(self):
+        raise ValueError("a streamed response has no single JSON body")
+
+    def lines(self):
+        for raw in self._resp:
+            yield raw.decode("utf-8", "replace")
+
+
+def _join(base_url, path):
+    return base_url.rstrip("/") + path
+
+
+def _check(response, url):
+    """Map a Response's status onto this module's two error kinds."""
+    if response.status in (401, 403):
+        raise AuthError(f"{url}: HTTP {response.status} (an API key is required)")
+    if response.status != 200:
+        raise ConnectError(f"{url}: HTTP {response.status}")
+    return response
+
+
+def _get_url_json(url, session, headers=None):
+    """GET one full URL and parse its JSON body."""
+    try:
+        response = session.get(url, headers=headers or {})
+    except OSError as err:
+        # A session-level network failure (urllib's, or a stub's): the
+        # message names the URL and the cause — never a header, so it
+        # can never carry an API key.
+        raise ConnectError(f"{url}: {err}") from err
+    response = _check(response, url)
+    try:
+        return response.json()
+    except ValueError as err:
+        raise ConnectError(f"{url}: body is not JSON ({err})") from err
+
+
+def _get_json(base_url, path, session, api_key=None):
+    """GET one path under a Strata root and parse its JSON body.
+
+    The optional key rides on these two reads as well: a Strata started
+    with an API key answers 401 on ``/health`` and ``/metrics``, not
+    only on ``/v1``, so a keyless poll can never tell a keyed server
+    from a dead one. It goes into the header only (auth_headers).
+    """
+    session = session or UrllibSession()
+    return _get_url_json(_join(base_url, path), session,
+                         headers=auth_headers(api_key))
+
+
+def get_health(base_url, session=None, api_key=None):
+    """GET <base>/health — parsed JSON, or ConnectError / AuthError."""
+    return _get_json(base_url, "/health", session, api_key)
+
+
+def get_metrics(base_url, session=None, api_key=None):
+    """GET <base>/metrics — parsed JSON, or ConnectError / AuthError."""
+    return _get_json(base_url, "/metrics", session, api_key)
+
+
+def summarize(health, metrics):
+    """One flat dict of sensor values from the two bodies.
+
+    Strata versions add and drop fields freely, so every read is a
+    ``.get()``: a missing key gives ``None``, never an exception. The
+    key set is the integration's stable surface — sensors are built
+    from it.
+    """
+    health = health or {}
+    metrics = metrics or {}
+    engine = metrics.get("engine") or {}
+    live = metrics.get("live") or {}
+    cache = metrics.get("conversation_cache") or {}
+    state = live.get("state")
+    return {
+        "up": health.get("status") == "ok" and health.get("loaded") is True,
+        "model": engine.get("model") or health.get("model"),
+        "engine_version": engine.get("version"),
+        "state": state,
+        "busy": None if state is None else state != "idle",
+        "queued": live.get("queued"),
+        "tok_s": live.get("tok_s"),
+        "tok_s_mean": live.get("tok_s_mean"),
+        "prefill_tok_s_mean": live.get("prefill_tok_s_mean"),
+        "prompt_tokens": live.get("prompt_tokens"),
+        "generated": live.get("generated"),
+        "max_context": engine.get("max_context") or health.get("max_context"),
+        "vram_free_mib": engine.get("vram_free_mib"),
+        "cache_parked": cache.get("parked"),
+        "cache_slots": cache.get("slots"),
+        "cache_restores": cache.get("restores"),
+        "drafting": engine.get("drafting"),
+    }
+
+
+# --- the OpenAI-compatible chat endpoint -------------------------------
+#
+# Same design as #901's agw_client: build the request, send it, parse
+# either answer shape. The endpoint base may be Strata's own <base>/v1
+# or any OpenAI-compatible URL — e.g. a gateway's https front for the
+# same server. The key only ever enters an Authorization header.
+
+
+def auth_headers(api_key):
+    """The header set for an optional API key; empty when there is none."""
+    if not api_key:
+        return {}
+    return {"Authorization": f"Bearer {api_key}"}
+
+
+def _openai_root(base_url):
+    """The OpenAI root of an endpoint: the URL with ``/v1`` on it once.
+
+    Accepts a Strata server root (``http://host:8080``) or an endpoint
+    URL that already names ``/v1`` (``https://host/v1``) — the two
+    shapes the options flow can hold.
+    """
+    root = base_url.rstrip("/")
+    return root if root.endswith("/v1") else root + "/v1"
+
+
+def list_models(base_url, session=None, api_key=None):
+    """GET <base>/v1/models — the model ids the endpoint serves, sorted.
+
+    ``base_url`` may or may not already end in ``/v1``: both the Strata
+    server root and an endpoint URL like ``http://host:port/v1`` work.
+    """
+    session = session or UrllibSession()
+    body = _get_url_json(_openai_root(base_url) + "/models", session,
+                         headers=auth_headers(api_key))
+    return sorted({m["id"] for m in body.get("data", [])
+                   if isinstance(m, dict) and "id" in m})
+
+
+def build_request(model, messages, tools=None, max_tokens=None,
+                  temperature=None, stream=True):
+    """The /v1/chat/completions payload for one chat round."""
+    request = {"model": model, "messages": list(messages), "stream": stream}
+    if tools:
+        request["tools"] = list(tools)
+    if max_tokens is not None:
+        request["max_tokens"] = max_tokens
+    if temperature is not None:
+        request["temperature"] = temperature
+    return request
+
+
+def post_chat(base_url, request, session=None, api_key=None):
+    """POST one chat request to <base>/v1/chat/completions; the caller
+    parses the Response (``.json()`` or ``.lines()`` via parse_stream)."""
+    session = session or UrllibSession()
+    url = _openai_root(base_url) + "/chat/completions"
+    try:
+        response = session.post_json(
+            url, request, headers=auth_headers(api_key),
+            stream=bool(request.get("stream")))
+    except OSError as err:
+        raise ConnectError(f"{url}: {err}") from err
+    return _check(response, url)
+
+
+class ToolCall:
+    """One tool call from the model. ``arguments`` is the parsed JSON
+    object, or None when the model emitted bad JSON — ``raw_arguments``
+    then holds the text the model actually sent."""
+
+    def __init__(self, id=None, name=None, arguments=None, raw_arguments=None):
+        self.id = id
+        self.name = name
+        self.arguments = arguments
+        self.raw_arguments = raw_arguments
+
+    def __repr__(self):
+        return (f"ToolCall(id={self.id!r}, name={self.name!r}, "
+                f"arguments={self.arguments!r})")
+
+
+def _parse_arguments(raw):
+    """JSON object from a tool call's argument string; bad JSON gives
+    (None, raw) instead of raising — a model can emit anything."""
+    if raw is None:
+        return None, None
+    try:
+        return json.loads(raw), None
+    except ValueError:
+        return None, raw
+
+
+def parse_response(body):
+    """A non-streamed completion → (text, tool_calls).
+
+    ``text`` is the assistant's content or None; ``tool_calls`` is a
+    list of ToolCall, empty when the model answered in prose.
+    """
+    choices = body.get("choices") or []
+    message = (choices[0].get("message") or {}) if choices else {}
+    text = message.get("content")
+    calls = []
+    for call in message.get("tool_calls") or []:
+        fn = call.get("function") or {}
+        arguments, raw = _parse_arguments(fn.get("arguments"))
+        calls.append(ToolCall(id=call.get("id"), name=fn.get("name"),
+                              arguments=arguments, raw_arguments=raw))
+    return text, calls
+
+
+DONE = "[DONE]"
+
+
+def parse_stream(lines):
+    """An SSE chat stream → events, in order.
+
+    Yields ``("text", delta)`` as deltas arrive and, once, at the end,
+    ``("tool_calls", [ToolCall, ...])`` when the stream carried tool
+    calls. Stops at ``data: [DONE]``. A tool call split across chunks
+    (id and name in one, argument fragments in the next) is stitched
+    back together by index.
+    """
+    pending = {}
+    order = []
+    for line in lines:
+        if isinstance(line, bytes):
+            line = line.decode("utf-8", "replace")
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[len("data:"):].strip()
+        if payload == DONE:
+            break
+        try:
+            chunk = json.loads(payload)
+        except ValueError:
+            continue
+        for choice in chunk.get("choices") or []:
+            delta = choice.get("delta") or {}
+            content = delta.get("content")
+            if content:
+                yield ("text", content)
+            for call in delta.get("tool_calls") or []:
+                index = call.get("index", 0)
+                slot = pending.setdefault(index, {"id": None, "name": "",
+                                                  "arguments": ""})
+                if index not in order:
+                    order.append(index)
+                if call.get("id"):
+                    slot["id"] = call["id"]
+                fn = call.get("function") or {}
+                if fn.get("name"):
+                    slot["name"] += fn["name"]
+                if fn.get("arguments"):
+                    slot["arguments"] += fn["arguments"]
+    if order:
+        calls = []
+        for index in order:
+            slot = pending[index]
+            arguments, raw = _parse_arguments(slot["arguments"])
+            calls.append(ToolCall(id=slot["id"], name=slot["name"] or None,
+                                  arguments=arguments, raw_arguments=raw))
+        yield ("tool_calls", calls)

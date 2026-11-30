@@ -1,0 +1,528 @@
+"""The HA glue, checked without Home Assistant (#903).
+
+The custom_components/strata/ package imports homeassistant and cannot
+run here, so these tests check what is checkable without it: the
+manifest's keys, that every .py parses, that strings.json and
+translations/en.json parse and carry the config-flow errors, that
+const.DOMAIN is the manifest domain, that the options flow names both
+Assist endpoint choices, and that every BinarySensorDeviceClass member
+the platforms name is one Home Assistant has (#927).
+
+They also check the conversation platform against the Home Assistant
+API it is written for (fixtures/ha/: names recorded from upstream at
+the HA version the platform targets, or captured live from the running
+one). That is not paranoia — the
+first version of conversation.py imported a name the conversation
+package does not export and overrode a method Home Assistant never
+calls, and both faults are invisible until HA loads the platform: the
+ImportError arrives in the log at startup and the agent otherwise just
+never answers.
+"""
+
+import ast
+import json
+import pathlib
+
+PACKAGE = (pathlib.Path(__file__).parent
+           / "custom_components" / "strata")
+HA_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "ha"
+
+
+def read_json(name):
+    with open(PACKAGE / name, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def ha_fixture(name):
+    """One recorded Home Assistant API surface (fixtures/ha/).
+
+    Each file names the upstream source it was taken from, its sha256
+    and the HA version, and lists what that module defines: __all__, a
+    class's methods and attributes, or a module's top-level names.
+    """
+    with open(HA_FIXTURES / name, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def test_manifest_keys():
+    manifest = read_json("manifest.json")
+    assert manifest["domain"] == "strata"
+    assert manifest["name"] == "Strata"
+    assert manifest["config_flow"] is True
+    assert manifest["iot_class"] == "local_polling"
+    assert manifest["integration_type"] == "service"
+    assert manifest["requirements"] == []
+    assert "conversation" in manifest["dependencies"]
+    assert manifest["version"]
+    # The conversation platform is written against this Home Assistant
+    # release (fixtures/ha/ records its names), so the manifest says it
+    # is the minimum rather than letting an older HA load a platform
+    # whose imports do not exist there.
+    assert manifest["homeassistant"] == "2026.11.0"
+
+
+def test_every_module_compiles():
+    sources = sorted(PACKAGE.rglob("*.py"))
+    assert len(sources) >= 8, (
+        f"only {len(sources)} .py files under {PACKAGE}: the package lost "
+        "modules, and a scan of nothing is not green")
+    for path in sources:
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+
+
+def test_strings_and_translations_parse_and_carry_errors():
+    for name in ("strings.json", "translations/en.json"):
+        strings = read_json(name)
+        for section in ("config", "options"):
+            errors = strings[section]["error"]
+            assert "cannot_connect" in errors, f"{name}: {section} has no cannot_connect"
+            assert "auth_failed" in errors, f"{name}: {section} has no auth_failed"
+
+
+def test_strings_cover_every_flow_step():
+    strings = read_json("strings.json")
+    assert "user" in strings["config"]["step"]
+    for step in ("init", "custom", "model", "assist"):
+        assert step in strings["options"]["step"], (
+            f"strings.json options has no {step} step")
+
+
+def test_const_domain_matches_manifest():
+    tree = ast.parse((PACKAGE / "const.py").read_text(encoding="utf-8"))
+    domains = [node.value.value for node in ast.walk(tree)
+               if isinstance(node, ast.Assign)
+               and isinstance(node.targets[0], ast.Name)
+               and node.targets[0].id == "DOMAIN"
+               and isinstance(node.value, ast.Constant)]
+    assert domains == [read_json("manifest.json")["domain"]]
+
+
+def test_options_flow_names_both_endpoint_choices():
+    # The choices live in const, are offered by the options flow, and
+    # are labelled in strings.json — all three must name both.
+    tree = ast.parse((PACKAGE / "const.py").read_text(encoding="utf-8"))
+    scalars = {}
+    choices_names = None
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)):
+            continue
+        name = node.targets[0].id
+        if name in ("ENDPOINT_STRATA", "ENDPOINT_CUSTOM") and isinstance(
+                node.value, ast.Constant):
+            scalars[name] = node.value.value
+        if name == "ENDPOINT_CHOICES" and isinstance(node.value, ast.List):
+            choices_names = [element.id
+                             for element in node.value.elts
+                             if isinstance(element, ast.Name)]
+    assert scalars == {"ENDPOINT_STRATA": "strata",
+                       "ENDPOINT_CUSTOM": "custom"}
+    assert choices_names == ["ENDPOINT_STRATA", "ENDPOINT_CUSTOM"]
+
+    flow = (PACKAGE / "config_flow.py").read_text(encoding="utf-8")
+    assert "ENDPOINT_CHOICES" in flow and "ENDPOINT_CUSTOM" in flow
+
+    options = read_json("strings.json")["options"]["selector"]
+    assert set(options["assist_endpoint"]["option"]) == {"strata", "custom"}
+
+
+def test_conversation_round_cap_is_ten():
+    # The brief: at most 10 tool-call rounds.
+    tree = ast.parse((PACKAGE / "const.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "MAX_TOOL_ROUNDS"):
+            assert node.value.value == 10
+            break
+    else:
+        raise AssertionError("const.py has no MAX_TOOL_ROUNDS")
+
+
+# --- the conversation platform against Home Assistant's own API --------
+
+def conversation_tree():
+    return ast.parse((PACKAGE / "conversation.py").read_text(encoding="utf-8"))
+
+
+def agent_class(tree):
+    """The ConversationEntity subclass conversation.py defines."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and any(
+                isinstance(base, ast.Name)
+                and base.id == "ConversationEntity" for base in node.bases):
+            return node
+    raise AssertionError(
+        "conversation.py defines no ConversationEntity subclass: Home "
+        "Assistant offers an Assist agent only as a conversation entity")
+
+
+def attributes_of(tree, name):
+    """Every attribute read or written on the local variable `name`."""
+    return {node.attr for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name) and node.value.id == name}
+
+
+def test_the_recorded_api_surface_is_the_declared_version():
+    """Every guard below checks the platform against a recorded Home
+    Assistant release. If a fixture is from a different one than the
+    manifest declares, the guard proves nothing, so say which release and
+    which bytes each came from — and check they agree."""
+    declared = read_json("manifest.json")["homeassistant"]
+    for name in ("conversation_exports.json", "conversation_entity.json",
+                 "chat_log.json", "llm_helper.json"):
+        fixture = ha_fixture(name)
+        assert fixture["homeassistant"] == declared, (
+            f"{name} records HA {fixture['homeassistant']} but the "
+            f"manifest requires {declared}")
+        assert f"/{fixture['homeassistant']}/" in fixture["source"], (
+            f"{name}: {fixture['source']} is not pinned to the release "
+            "it claims, so the names in it could move under this test")
+        assert len(fixture["sha256"]) == 64, (
+            f"{name}: no digest of the upstream file these names came "
+            "from")
+
+
+def test_conversation_imports_only_names_ha_exports():
+    """homeassistant.components.conversation has no AssistPipelineResult:
+    importing it raises ImportError, the platform fails to load, and
+    there is no Assist agent. Checked against that module's recorded
+    __all__ rather than remembered names."""
+    fixture = ha_fixture("conversation_exports.json")
+    exported = set(fixture["names"])
+    assert len(exported) >= 20, (
+        f"only {len(exported)} exported names recorded: the fixture is "
+        "trimmed or wrong, and this check would pass on anything")
+
+    imported = [alias.name
+                for node in ast.walk(conversation_tree())
+                if isinstance(node, ast.ImportFrom)
+                and node.module == "homeassistant.components.conversation"
+                for alias in node.names]
+    assert imported, (
+        "conversation.py imports nothing from homeassistant.components."
+        "conversation: it cannot be an Assist agent")
+    unknown = sorted(set(imported) - exported)
+    assert not unknown, (
+        f"homeassistant.components.conversation exports no {unknown} at "
+        f"HA {fixture['homeassistant']} ({fixture['source']}); it exports "
+        f"{sorted(exported)}")
+
+
+def test_the_agent_overrides_the_methods_ha_calls():
+    """A conversation agent implements _async_handle_message (or
+    async_process) — Home Assistant calls nothing else on it. The first
+    version here defined async_handle_async, which no Home Assistant
+    ever calls: the platform loaded and then did nothing, on every turn."""
+    fixture = ha_fixture("conversation_entity.json")
+    interface = set(fixture["methods"])
+    defined = [node.name for node in agent_class(conversation_tree()).body
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+    assert "_async_handle_message" in defined, (
+        "conversation.py must override _async_handle_message(user_input, "
+        f"chat_log); the interface is {sorted(interface)}")
+    assert "supported_languages" in defined, (
+        "ConversationEntity.supported_languages is abstract: leaving it out "
+        "makes the entity un-instantiable")
+    for name in defined:
+        if name in interface or name == "__init__":
+            continue
+        assert name.startswith("_"), (
+            f"{name} is not on ConversationEntity at HA "
+            f"{fixture['homeassistant']} ({fixture['source']}): Home "
+            f"Assistant would never call it — the interface is "
+            f"{sorted(interface)}")
+
+
+def test_the_chat_log_is_only_used_through_its_own_api():
+    """Home Assistant opens the turn's chat log; the agent reads it and
+    extends it. Every attribute used on it must be one ChatLog has, it
+    must not build a log of its own, and the turn must end with the
+    ConversationResult the pipeline reads back."""
+    fixture = ha_fixture("chat_log.json")
+    have = set(fixture["methods"]) | set(fixture["attrs"])
+    tree = conversation_tree()
+
+    used = attributes_of(tree, "chat_log")
+    assert used, "conversation.py never touches the chat log"
+    unknown = sorted(used - have)
+    assert not unknown, (
+        f"ChatLog has no {unknown} at HA {fixture['homeassistant']} "
+        f"({fixture['source']}); it has {sorted(have)}")
+
+    built = [ast.unparse(node) for node in ast.walk(tree)
+             if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "ChatLog"]
+    assert not built, (
+        f"the agent constructs a ChatLog ({built}); Home Assistant owns "
+        "the turn's log")
+
+    results = [node for node in ast.walk(tree)
+               if isinstance(node, ast.Call)
+               and isinstance(node.func, ast.Name)
+               and node.func.id == "async_get_result_from_chat_log"]
+    assert results, (
+        "_async_handle_message must return "
+        "async_get_result_from_chat_log(user_input, chat_log) — that is "
+        "the ConversationResult the pipeline reads")
+
+
+def test_llm_helper_names_exist():
+    """The tool-call objects handed to the chat log come from
+    homeassistant.helpers.llm; a name that module does not define is an
+    AttributeError in the middle of a turn."""
+    fixture = ha_fixture("llm_helper.json")
+    names = set(fixture["names"])
+    used = attributes_of(conversation_tree(), "llm")
+    assert used, "conversation.py uses no llm.* name"
+    unknown = sorted(used - names)
+    assert not unknown, (
+        f"homeassistant.helpers.llm defines no {unknown} at HA "
+        f"{fixture['homeassistant']} ({fixture['source']})")
+
+
+def test_no_names_home_assistant_does_not_have():
+    """The names the first version of this platform invented, each of
+    which would have raised (or quietly done nothing) at runtime."""
+    text = (PACKAGE / "conversation.py").read_text(encoding="utf-8")
+    for name in ("AssistPipelineResult", "async_handle_async",
+                 "async_process_user_input",
+                 "async_process_conversation_result", "async_get_tools",
+                 "async_handle_tool_calls", "llm_process_end", "history",
+                 # the older name of ConverseError, gone from this package
+                 "ConversationError"):
+        assert name not in text, f"conversation.py still uses {name}"
+
+
+# --- the API key reaches every request --------------------------------
+
+def client_call_sites(tree, names):
+    """Every call that reaches one of `names`, including the Home
+    Assistant idiom of handing the function to async_add_executor_job."""
+    sites = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        targets = [node.func] + list(node.args)
+        if any(isinstance(target, ast.Name) and target.id in names
+               for target in targets):
+            sites.append(node)
+    return sites
+
+
+def test_the_api_key_rides_on_health_and_metrics():
+    """#903 review: the key was collected by the user step and then
+    never sent. A Strata started with an API key answers 401 to a
+    keyless /health, so the flow reported auth_failed for a correct key
+    and the entry could never be created; the coordinator would have
+    left every entity unavailable for the same reason."""
+    checked = 0
+    for module in ("coordinator.py", "config_flow.py"):
+        tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
+        sites = client_call_sites(tree, ("get_health", "get_metrics"))
+        assert sites, f"{module} never calls get_health / get_metrics"
+        for site in sites:
+            text = ast.unparse(site)
+            assert "api_key" in text, f"{module}: {text} drops the API key"
+            checked += 1
+    assert checked >= 3, (
+        f"only {checked} polling call sites examined; the coordinator "
+        "polls /health and /metrics and the config flow validates once")
+
+
+# --- the core stays core, and the entities match the values ------------
+
+def summarize_keys():
+    """The key set the core's summarize() returns, read from the core."""
+    tree = ast.parse((PACKAGE / "strata_client.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == "summarize":
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Return) \
+                        and isinstance(inner.value, ast.Dict):
+                    return [element.value for element in inner.value.keys]
+    raise AssertionError("the core defines no summarize() returning a dict")
+
+
+def entity_descriptions(module):
+    """{key: unit} for every *EntityDescription in one platform file,
+    with unit names resolved through that module's own constants."""
+    tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
+    scalars = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and isinstance(node.value, ast.Constant)):
+            scalars[node.targets[0].id] = node.value.value
+
+    found = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id.endswith("EntityDescription")):
+            continue
+        kwargs = {keyword.arg: keyword.value for keyword in node.keywords}
+        assert "key" in kwargs and isinstance(kwargs["key"], ast.Constant), (
+            f"{module}: a description has no literal key= — the entity's "
+            "value lookup cannot be checked")
+        key = kwargs["key"].value
+        assert key not in found, f"{module}: two descriptions for {key}"
+
+        unit = kwargs.get("native_unit_of_measurement")
+        if isinstance(unit, ast.Name):
+            assert unit.id in scalars, (
+                f"{module}: {unit.id} is not a constant of this module")
+            found[key] = scalars[unit.id]
+        elif isinstance(unit, ast.Constant):
+            found[key] = unit.value
+        else:
+            found[key] = None
+    assert found, f"{module} declares no entity descriptions"
+    return found
+
+
+def test_the_core_imports_no_homeassistant():
+    """The brief says it in capitals: strata_client.py has no
+    homeassistant imports. That is what lets the plain-pytest suite run
+    the file the integration actually ships; one HA import there and the
+    tool's suite is uncollectable and the core is untested."""
+    tree = ast.parse((PACKAGE / "strata_client.py").read_text(encoding="utf-8"))
+    imported = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported += [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            imported += [node.module or ""] * len(node.names)
+    home_assistant = [name for name in imported
+                      if name.split(".")[0] == "homeassistant"]
+    assert not home_assistant, (
+        f"custom_components/strata/strata_client.py imports "
+        f"{home_assistant}: the core has to stay importable without "
+        "Home Assistant")
+
+
+def test_every_summarize_key_is_exactly_one_entity():
+    """The brief: binary sensors `up` and `busy`, sensors the rest. The
+    key set summarize() returns and the descriptions built from it live
+    in three files that drift apart silently — a key with no entity is a
+    value polled and never shown, an entity with no key is a permanent
+    unknown."""
+    keys = summarize_keys()
+    assert len(keys) >= 15, (
+        f"summarize() returns only {len(keys)} keys: the brief lists 17")
+    binary = entity_descriptions("binary_sensor.py")
+    sensors = entity_descriptions("sensor.py")
+    assert sorted(binary) == ["busy", "up"], (
+        f"binary_sensor.py covers {sorted(binary)}, the brief says up and "
+        "busy")
+    assert sorted(sensors) == sorted(set(keys) - {"up", "busy"}), (
+        f"sensor.py covers {sorted(sensors)} but summarize() returns "
+        f"{sorted(keys)}")
+
+
+def test_numeric_sensors_carry_their_units():
+    """tok/s, MiB and tokens, per the brief — a rate rendered without a
+    unit is a number the dashboard cannot read."""
+    sensors = entity_descriptions("sensor.py")
+    expected = {"tok_s": "tok/s", "tok_s_mean": "tok/s",
+                "prefill_tok_s_mean": "tok/s", "vram_free_mib": "MiB",
+                "prompt_tokens": "tokens", "generated": "tokens",
+                "max_context": "tokens"}
+    wrong = {key: sensors.get(key) for key, want in expected.items()
+             if sensors.get(key) != want}
+    assert not wrong, f"these sensors do not carry the unit the brief names: {wrong}"
+
+
+# --- the binary sensor device classes are ones HA has ------------------
+
+def binary_sensor_device_class_names(source):
+    """Every BinarySensorDeviceClass.<NAME> used in one source string."""
+    return {node.attr
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "BinarySensorDeviceClass"}
+
+
+def test_binary_sensor_device_classes_exist_in_ha():
+    """#927: BinarySensorDeviceClass.ACTIVITY does not exist in Home
+    Assistant. Naming a member the enum does not have raises AttributeError
+    while the platform is being imported, HA logs an ImportError, the
+    config entry lands in setup_error, and no sensor — and no Assist
+    agent — is ever created. Every class name the component's sources name
+    is checked against the members captured live from HA 2026.11.3
+    (fixtures/ha/binary_sensor_device_classes.json), not from memory."""
+    fixture = ha_fixture("binary_sensor_device_classes.json")
+    have = set(fixture["members"])
+    assert len(have) >= 25, (
+        f"only {len(have)} members recorded: the fixture is trimmed or "
+        "wrong, and this check would pass on anything")
+    assert f"/{fixture['homeassistant']}/" in fixture["source"], (
+        "binary_sensor_device_classes.json is not pinned to the release "
+        "it claims, so the names in it could move under this test")
+    assert len(fixture["sha256"]) == 64, (
+        "no digest of the upstream file these members came from")
+
+    used = set()
+    for path in sorted(PACKAGE.rglob("*.py")):
+        used |= binary_sensor_device_class_names(
+            path.read_text(encoding="utf-8"))
+    assert used, (
+        "no BinarySensorDeviceClass.<NAME> in any component source: the "
+        "scan found nothing, which is not the same as being clean")
+    unknown = sorted(used - have)
+    assert not unknown, (
+        f"BinarySensorDeviceClass has no {unknown} at HA "
+        f"{fixture['homeassistant']} ({fixture['source']}); it has "
+        f"{sorted(have)}")
+
+
+def test_the_device_class_helper_flags_a_name_ha_lacks():  # verifier: guard-test
+    """Watch the guard fail on a deliberately broken input (the false-green
+    rule): the exact line that broke the load (#927) must come back out of
+    the helper and miss the fixture list, or the check above is green
+    because it examined nothing."""
+    bad = binary_sensor_device_class_names(
+        "device_class=BinarySensorDeviceClass.ACTIVITY,")
+    assert bad == {"ACTIVITY"}
+    have = set(ha_fixture("binary_sensor_device_classes.json")["members"])
+    assert not bad & have, (
+        "ACTIVITY slipped into the fixture list, so the guard would pass "
+        "on the very bug it exists to catch")
+
+
+def test_a_failed_poll_raises_update_failed():
+    """A poll that never answered must make the entities unavailable,
+    never zero: both error types map onto UpdateFailed, and the only
+    success path is summarize() of the two bodies."""
+    tree = ast.parse((PACKAGE / "coordinator.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.AsyncFunctionDef) \
+                and node.name == "_async_update_data":
+            break
+    else:
+        raise AssertionError("coordinator.py has no _async_update_data")
+
+    handlers = [handler for handler in ast.walk(node)
+                if isinstance(handler, ast.ExceptHandler)
+                and getattr(handler.type, "id", "") in ("AuthError",
+                                                        "ConnectError")]
+    assert len(handlers) == 2, (
+        f"_async_update_data catches {len(handlers)} of the core's two "
+        "error types")
+    for handler in handlers:
+        raised = [ast.unparse(call) for call in ast.walk(handler)
+                  if isinstance(call, ast.Call)
+                  and getattr(call.func, "id", "") == "UpdateFailed"]
+        assert raised, (
+            f"except {handler.type.id} does not raise UpdateFailed, so a "
+            "failed poll would report values instead of unavailable")
+
+    returns = [inner for inner in ast.walk(node)
+               if isinstance(inner, ast.Return) and inner.value is not None]
+    assert len(returns) == 1 and ast.unparse(returns[0].value).startswith(
+        "summarize("), (
+        "_async_update_data must return summarize(health, metrics) and "
+        "nothing else — any other value is a zero where a poll failed")

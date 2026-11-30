@@ -1,0 +1,54 @@
+{
+  "_note": "Hand-made, NOT a capture: the same key set as metrics_generating.json (the live capture of 2026-11-30 was taken mid-generation) with the values a Strata shows when idle — live.state \"idle\", nothing queued, no in-flight request fields.",
+  "engine": {
+    "model": "qwen3.8-flash-next-iq3_s",
+    "max_context": 262144,
+    "images": true,
+    "gen": 1,
+    "version": "0.1.69",
+    "context": 262144,
+    "kv": "int8",
+    "vram_free_mib": 1555,
+    "arena_mib": 47962,
+    "drafting": "mtp"
+  },
+  "live": {
+    "state": "idle",
+    "queued": 0,
+    "phase": null,
+    "prompt_tokens": 0,
+    "prompt_read": null,
+    "prompt_total": null,
+    "generated": 0,
+    "max_tokens": null,
+    "elapsed_s": null,
+    "tok_s": null,
+    "tok_s_mean": 109.4,
+    "prefill_tok_s_mean": 721.7,
+    "reused": 0,
+    "tok_s_window_s": 2.0
+  },
+  "requests": [
+    {
+      "id": "3ded358523ba",
+      "time": 1796007801.164683,
+      "duration_s": 5.7,
+      "finish": "stop",
+      "prompt_tokens": 59650,
+      "reused": 59112,
+      "output_tokens": 510
+    }
+  ],
+  "conversation_cache": {
+    "enabled": true,
+    "budget_mib": 40960,
+    "slots": 16,
+    "parked": 4,
+    "bytes": 10185950512,
+    "evictions": 0,
+    "parks": 225,
+    "restores": 221,
+    "last_event": "restored",
+    "last_tokens": 46746
+  }
+}
