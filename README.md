@@ -20,7 +20,7 @@ and how much memory is left, and it adds an Assist conversation agent backed by 
 Nothing extra to install.
 
 <p align="center">
-  <img src="docs/images/dashboard-sample.png" alt="Example dashboard built from the integration's sensors (sample data)" width="100%">
+  <img src="docs/images/dashboard-dark.png" alt="Example dashboard built from the integration's sensors (sample data)" width="100%">
 </p>
 
 ## Features
@@ -28,6 +28,7 @@ Nothing extra to install.
 - **Server status**: up, busy, state, model, engine version and drafting mode
 - **Performance**: live and mean decode speed, prefill speed and queued requests
 - **Memory and cache**: free VRAM, max context and conversation-cache use
+- **Hardware**: GPU load, temperature and power, VRAM, CPU, RAM and disk
 - **Assist agent**: voice and chat through Strata's OpenAI-compatible API, with Home Assistant tools, or through any other OpenAI-compatible endpoint
 - **Optional API key**: for a Strata started with one
 
