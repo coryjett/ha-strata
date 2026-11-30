@@ -151,3 +151,42 @@ def test_no_paid_edition_word():  # verifier: guard-test
     found = [str(path.relative_to(ROOT))
              for path, text in text_files() if needle in text.lower()]
     assert not found, f"there is no paid edition of this project: {found}"
+
+
+def test_no_home_assistant_brand_images():  # verifier: guard-test
+    """The Marketplace wants our own art: every image README.md and
+    docs/ show is a local file of this repo or a badge-service image —
+    never a Home Assistant brand image. (HA's own
+    my.home-assistant.io/badges/ redirect badge is a call to action it
+    hands every integration, not branding this project claims.)"""
+    prose = ((ROOT / "README.md").read_text(encoding="utf-8")
+             + "\n".join(p.read_text(encoding="utf-8")
+                         for p in sorted((ROOT / "docs").glob("*.md"))))
+    srcs = (re.findall(r'src="([^"]+)"', prose)
+            + re.findall(r"!\[[^\]]*\]\(([^)\s]+)\)", prose))
+    assert srcs, "the scan found no images at all: that is not clean"
+    for src in srcs:
+        if src.startswith("http"):
+            ok = ("img.shields.io" in src
+                  or "my.home-assistant.io/badges/" in src)
+            assert ok, f"{src}: embed a badge or a local file, not a Home Assistant brand image"
+        else:
+            assert (ROOT / src).is_file(), f"{src} is referenced but missing"
+
+
+def test_the_suite_lives_in_tests():
+    """The layout move: no test file, loader or fixtures/ left at the
+    repo root, everything under tests/, and the root conftest.py that
+    makes plain `pytest` from the repo root work."""
+    strays = ([p.name for p in ROOT.glob("test_*.py")]
+              + [str(p.relative_to(ROOT))
+                 for p in (ROOT / "fixtures", ROOT / "strata_client.py")
+                 if p.exists()])
+    assert not strays, f"these belong under tests/: {strays}"
+    for name in ("test_ha_glue.py", "test_strata_client.py",
+                 "test_packaging.py", "strata_client.py"):
+        assert (ROOT / "tests" / name).is_file(), f"tests/{name} is missing"
+    assert (ROOT / "tests" / "fixtures").is_dir(), "tests/fixtures/ is missing"
+    assert (ROOT / "conftest.py").is_file(), (
+        "the root conftest.py is what keeps `pytest` from the repo root "
+        "finding tests/strata_client.py")
