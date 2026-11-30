@@ -1,11 +1,11 @@
-"""Strata binary sensors (#903): ``up`` and ``busy``.
+"""Strata binary sensors: ``up`` and ``busy``.
 
 Both read the coordinator dict; a failed poll leaves the entities
 unavailable (CoordinatorEntity), never off. ``up`` is a RUNNING binary
 sensor; ``busy`` is a plain on/off one — Home Assistant 2026.11 has no
 ACTIVITY device class, and naming a class the enum does not have raises
 at platform import, which fails the load and leaves the entry in
-setup_error with no entities at all (#927).
+setup_error with no entities at all.
 """
 
 from homeassistant.components.binary_sensor import (

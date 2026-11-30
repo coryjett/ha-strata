@@ -1,5 +1,5 @@
-"""The testable core of the strata integration (#903), as a top-level
-import for the plain-pytest suite.
+"""The testable core of the strata integration, as an importable
+module for the plain-pytest suite.
 
 The core itself is custom_components/strata/strata_client.py — that is
 the copy that ships when the integration is installed, and the glue
@@ -7,13 +7,15 @@ imports it relatively. This module loads that same file **by path**
 under its own name, so the tests can ``import strata_client`` without
 touching the integration package's ``__init__`` (which imports
 homeassistant and is not importable without it). One file, no copy:
-whatever the tests exercise is what HA runs.
+whatever the tests exercise is what HA runs. The repo-root conftest.py
+puts this directory on sys.path, so ``pytest`` from the repo root finds
+everything.
 """
 
 import importlib.util
 import pathlib
 
-_CORE_PATH = (pathlib.Path(__file__).parent
+_CORE_PATH = (pathlib.Path(__file__).parent.parent
               / "custom_components" / "strata" / "strata_client.py")
 
 _spec = importlib.util.spec_from_file_location("strata_client_core",

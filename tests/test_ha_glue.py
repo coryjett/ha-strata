@@ -1,4 +1,4 @@
-"""The HA glue, checked without Home Assistant (#903).
+"""The HA glue, checked without Home Assistant.
 
 The custom_components/strata/ package imports homeassistant and cannot
 run here, so these tests check what is checkable without it: the
@@ -6,7 +6,7 @@ manifest's keys, that every .py parses, that strings.json and
 translations/en.json parse and carry the config-flow errors, that
 const.DOMAIN is the manifest domain, that the options flow names both
 Assist endpoint choices, and that every BinarySensorDeviceClass member
-the platforms name is one Home Assistant has (#927).
+the platforms name is one Home Assistant has.
 
 They also check the conversation platform against the Home Assistant
 API it is written for (fixtures/ha/: names recorded from upstream at
@@ -23,7 +23,7 @@ import ast
 import json
 import pathlib
 
-PACKAGE = (pathlib.Path(__file__).parent
+PACKAGE = (pathlib.Path(__file__).parents[1]
            / "custom_components" / "strata")
 HA_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "ha"
 
@@ -313,7 +313,7 @@ def client_call_sites(tree, names):
 
 
 def test_the_api_key_rides_on_health_and_metrics():
-    """#903 review: the key was collected by the user step and then
+    """Review follow-up: the key was collected by the user step and then
     never sent. A Strata started with an API key answers 401 to a
     keyless /health, so the flow reported auth_failed for a correct key
     and the entry could never be created; the coordinator would have
@@ -447,7 +447,7 @@ def binary_sensor_device_class_names(source):
 
 
 def test_binary_sensor_device_classes_exist_in_ha():
-    """#927: BinarySensorDeviceClass.ACTIVITY does not exist in Home
+    """BinarySensorDeviceClass.ACTIVITY does not exist in Home
     Assistant. Naming a member the enum does not have raises AttributeError
     while the platform is being imported, HA logs an ImportError, the
     config entry lands in setup_error, and no sensor — and no Assist
@@ -481,7 +481,7 @@ def test_binary_sensor_device_classes_exist_in_ha():
 
 def test_the_device_class_helper_flags_a_name_ha_lacks():  # verifier: guard-test
     """Watch the guard fail on a deliberately broken input (the false-green
-    rule): the exact line that broke the load (#927) must come back out of
+    rule): the exact line that broke the load must come back out of
     the helper and miss the fixture list, or the check above is green
     because it examined nothing."""
     bad = binary_sensor_device_class_names(

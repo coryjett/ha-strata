@@ -1,12 +1,15 @@
 {
   "domain": "strata",
   "name": "Strata",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "config_flow": true,
   "iot_class": "local_polling",
   "integration_type": "service",
   "requirements": [],
   "homeassistant": "2026.11.0",
   "dependencies": ["conversation"],
-  "codeowners": []
+  "codeowners": ["@coryjett"],
+  "documentation": "https://github.com/coryjett/ha-strata",
+  "issue_tracker": "https://github.com/coryjett/ha-strata/issues",
+  "categories": ["ai_voice.ai_models", "computers_network.monitoring"]
 }

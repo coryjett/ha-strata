@@ -1,4 +1,4 @@
-"""Strata sensors (#903): one entity per value in summarize()'s dict,
+"""Strata sensors: one entity per value in summarize()'s dict,
 minus the two booleans, which live in binary_sensor.py.
 
 The keys come from strata_client.summarize — the stable surface. A key

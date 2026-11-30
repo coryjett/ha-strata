@@ -1,4 +1,4 @@
-"""Config flow for the strata integration (#903).
+"""Config flow for the strata integration.
 
 The user step asks for the Strata URL (default ``http://localhost:8080``
 — nothing lab-specific) and an optional API key, and validates with

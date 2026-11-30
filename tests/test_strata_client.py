@@ -1,8 +1,8 @@
-"""Tests for the strata integration's HTTP core (#903).
+"""Tests for the strata integration's HTTP core.
 
 Plain pytest, no homeassistant package, every HTTP call stubbed — the
 session seam of custom_components/strata/strata_client.py (imported
-through the repo-root strata_client.py loader, so the tests exercise
+through the tests/strata_client.py loader, so the tests exercise
 exactly the file that ships). The fixtures are the recorded /health
 and /metrics answers; fixtures/live/metrics.json is the verbatim
 capture they were trimmed from.
@@ -357,7 +357,7 @@ def test_parse_stream_bad_args_stays_raw():
 
 # Built from pieces, not written as one literal: a real-looking key
 # sitting in a diff reads as a credential to every secret scanner that
-# looks at this file (#903 review). It is a test fixture, and the tests
+# looks at this file. It is a test fixture, and the tests
 # below only assert where it is allowed to travel.
 SECRET = "sk-" + "sup3rs3cr3t" + "-903"
 
@@ -393,7 +393,7 @@ def test_key_never_in_the_request_payload():
 
 def test_get_health_and_metrics_send_the_key():
     """A Strata started with an API key answers 401 on /health and
-    /metrics, not only on /v1 (#903 review): a keyless read of those two
+    /metrics, not only on /v1: a keyless read of those two
     cannot tell a keyed server from a dead one, which made the config
     flow report auth_failed for a correct key."""
     for name in (get_health, get_metrics):

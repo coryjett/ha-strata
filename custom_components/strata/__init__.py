@@ -1,4 +1,4 @@
-"""The strata integration: server sensors plus an Assist agent (#903).
+"""The strata integration: server sensors plus an Assist agent.
 
 Thin glue. One DataUpdateCoordinator per config entry polls
 ``/health`` + ``/metrics``; sensor, binary_sensor and conversation
