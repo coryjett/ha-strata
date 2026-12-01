@@ -1,8 +1,9 @@
 """The HA glue, checked without Home Assistant.
 
-The custom_components/strata/ package imports homeassistant, and this
-suite never imports it — CI installs the harness, but these checks
-stay static — so they cover what is checkable without it: the
+The custom_components/strata/ package imports homeassistant, and these
+checks never import it — CI installs the harness, and test_init.py
+runs the package inside a real Home Assistant under it, but these
+checks stay static — so they cover what is checkable without it: the
 manifest's keys, that every .py parses, that strings.json and
 translations/en.json parse and carry the config-flow errors and a name
 for every sensor description, that const.DOMAIN is the manifest domain,

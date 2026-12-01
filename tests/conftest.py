@@ -1,0 +1,20 @@
+"""The fixture that lets tests/ run the integration inside Home
+Assistant.
+
+tests/test_init.py loads custom_components/strata for real, under the
+test harness pinned in requirements_test.txt
+(pytest-homeassistant-custom-component). The harness ships
+``enable_custom_integrations``, the fixture that makes HA's loader
+look at custom_components/ instead of only at core's; re-exported here
+so it resolves for every test module under tests/.
+
+Deliberately not autouse: the harness's fixture depends on ``hass``,
+and an autouse wiring would drag a full Home Assistant through the
+static checks (test_ha_glue.py, test_packaging.py, test_workflows.py,
+test_strata_client.py, test_example_dashboard.py), which never touch
+it. The tests that need it — test_init.py's — request it by name.
+"""
+
+from pytest_homeassistant_custom_component.common import (  # noqa: F401
+    enable_custom_integrations,
+)
