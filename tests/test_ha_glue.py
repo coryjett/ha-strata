@@ -431,15 +431,18 @@ def test_the_core_imports_no_homeassistant():
 
 
 def attribute_only_keys():
-    """The keys of sensor.py's ATTRIBUTE_KEYS literal: summarize()
-    values shown as attributes of another sensor instead of entities."""
+    """sensor.py's ATTRIBUTE_KEYS literal as {polled key: host sensor
+    key}: summarize() values shown as attributes of another sensor
+    instead of entities of their own."""
     tree = ast.parse((PACKAGE / "sensor.py").read_text(encoding="utf-8"))
     for node in tree.body:
         if (isinstance(node, ast.Assign)
                 and isinstance(node.targets[0], ast.Name)
                 and node.targets[0].id == "ATTRIBUTE_KEYS"
                 and isinstance(node.value, ast.Dict)):
-            return {element.value for element in node.value.keys}
+            return {key.value: value.value
+                    for key, value in zip(node.value.keys,
+                                          node.value.values)}
     raise AssertionError("sensor.py defines no ATTRIBUTE_KEYS dict")
 
 
@@ -462,13 +465,31 @@ def test_every_summarize_key_is_exactly_one_entity():
         f"binary_sensor.py covers {sorted(binary)}, the brief says up and "
         "busy")
     assert "gpus" in keys, "summarize() no longer returns the per-GPU list"
-    assert attribute_only <= set(keys), (
-        f"sensor.py hangs {sorted(attribute_only - set(keys))} off "
+    assert set(attribute_only) <= set(keys), (
+        f"sensor.py hangs {sorted(set(attribute_only) - set(keys))} off "
         "summarize() keys that are never polled")
     assert sorted(sensors) == sorted(
-        set(keys) - {"up", "busy", "gpus"} - attribute_only), (
+        set(keys) - {"up", "busy", "gpus"} - set(attribute_only)), (
         f"sensor.py covers {sorted(sensors)} but summarize() returns "
         f"{sorted(keys)}")
+    # The brief names which sensor each attribute-only value rides on;
+    # a host that is not itself a sensor would hang it on nothing.
+    assert attribute_only == {
+        "max_tokens": "phase",
+        "elapsed_s": "phase",
+        "reused": "phase",
+        "experts_total": "experts_in_vram",
+        "expert_cache_gib": "experts_in_vram",
+        "cache_budget_gib": "cache_used_gib",
+        "gpu_mem_total_gib": "gpu_mem_used_gib",
+        "ram_total_gib": "ram_used_gib",
+        "gpu_power_limit_w": "gpu_power_w",
+        "last_finish": "last_duration_s",
+        "last_hit_rate_pct": "last_duration_s",
+    }, "sensor.py's ATTRIBUTE_KEYS no longer match the brief's pairs"
+    assert set(attribute_only.values()) <= set(sensors), (
+        f"ATTRIBUTE_KEYS hosts {sorted(set(attribute_only.values()) - set(sensors))} "
+        "have no sensor to ride on")
 
 
 def test_numeric_sensors_carry_their_units():
@@ -502,6 +523,62 @@ def sensor_translation_keys():
     return keys
 
 
+def entity_categories():
+    """{key: EntityCategory member name or None} for the static sensor
+    descriptions, read off each description's entity_category=."""
+    tree = ast.parse((PACKAGE / "sensor.py").read_text(encoding="utf-8"))
+    found = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id.endswith("EntityDescription")):
+            continue
+        kwargs = {keyword.arg: keyword.value for keyword in node.keywords}
+        key = kwargs.get("key")
+        if not isinstance(key, ast.Constant):
+            continue
+        category = kwargs.get("entity_category")
+        if category is None:
+            found[key.value] = None
+        else:
+            assert (isinstance(category, ast.Attribute)
+                    and isinstance(category.value, ast.Name)
+                    and category.value.id == "EntityCategory"), (
+                "sensor.py: an entity_category that is not an "
+                "EntityCategory member")
+            found[key.value] = category.attr
+    assert found, "sensor.py declares no entity descriptions"
+    return found
+
+
+def test_primary_and_diagnostic_split():
+    """The brief: totals, experts and the rest of the hardware block are
+    diagnostic, but context fill, phase, the GPU load/VRAM/temperature/
+    power aggregates, CPU and RAM stay primary — the numbers worth
+    glancing at must not hide behind the UI's diagnostic toggle. The
+    per-GPU sets are covered by their own test."""
+    categories = entity_categories()
+    primary = ["context_fill_pct", "phase", "gpu_util_pct",
+               "gpu_mem_used_gib", "gpu_temp_c", "gpu_power_w",
+               "cpu_pct", "ram_used_gib"]
+    wrong = {key: categories.get(key) for key in primary
+             if categories.get(key) is not None}
+    assert not wrong, (
+        f"these must stay primary sensors, no entity_category: {wrong}")
+    diagnostic = [key for key in categories
+                  if key.startswith(("total_", "avg_"))
+                  or key in ("reuse_pct", "draft_accept_pct", "since",
+                             "experts_in_vram", "pcie_mb_s", "pcie_link",
+                             "disk_read_mb_s", "disk_write_mb_s")]
+    assert len(diagnostic) >= 14, (
+        f"only {len(diagnostic)} totals/experts/secondary-hardware keys: "
+        "the brief adds all of them")
+    missing = sorted(key for key in diagnostic
+                     if categories.get(key) != "DIAGNOSTIC")
+    assert not missing, (
+        f"these must be EntityCategory.DIAGNOSTIC: {missing}")
+
+
 def test_new_sensor_descriptions_have_translations():
     """Every static sensor description names its entity through a
     translation key; a key strings.json or en.json does not carry
@@ -509,8 +586,8 @@ def test_new_sensor_descriptions_have_translations():
     identical (the brief). The per-GPU descriptions carry a literal
     name with the GPU index in it instead, so they need no key."""
     keys = sensor_translation_keys()
-    assert len(keys) >= 44, (
-        f"only {len(keys)} translation keys: the brief adds 29 sensors "
+    assert len(keys) >= 45, (
+        f"only {len(keys)} translation keys: the brief adds 30 sensors "
         "to the original 15")
     strings = read_json("strings.json")
     english = read_json("translations/en.json")
@@ -615,6 +692,7 @@ def run_gpu_plan():
         "SensorEntityDescription": lambda **kwargs: kwargs,
         "SensorDeviceClass": _AnyAttr(),
         "SensorStateClass": _AnyAttr(),
+        "EntityCategory": _AnyAttr(),
         "UnitOfInformation": _AnyAttr(),
         "UnitOfTemperature": _AnyAttr(),
         "UnitOfPower": _AnyAttr(),
@@ -651,6 +729,11 @@ def test_per_gpu_sensors_follow_the_gpu_list():
         "labels")
     assert {field for _, _, field in built} == {
         "util", "mem_used", "temp", "power"}
+    # The brief: per-GPU sets are diagnostic, a multi-GPU box would
+    # otherwise crowd the device page.
+    assert all(description.get("entity_category") == "DIAGNOSTIC"
+               for description, _, _ in built), (
+        "per-GPU descriptions are not all EntityCategory.DIAGNOSTIC")
     assert plan([]) == []
     assert plan(None) == []
 

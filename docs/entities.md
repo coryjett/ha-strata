@@ -56,8 +56,8 @@ Lifetime counters, reset when Strata restarts; diagnostic entities.
 
 ### Hardware
 
-Aggregate host values; the GPU and disk ones are diagnostic entities, CPU
-and RAM are not.
+Aggregate host values; GPU load/VRAM/temperature/power, CPU and RAM are
+primary, PCIe and disk are diagnostic entities.
 
 | Entity | Unit | Description |
 |---|---|---|
@@ -83,8 +83,9 @@ One set per GPU index the first poll reported:
 | GPU `<index>` temperature | °C |
 | GPU `<index>` power | W |
 
-Each carries that GPU's `name` and `power_limit` as attributes. A Strata
-that names no GPUs creates none of these.
+These are diagnostic entities. Each carries that GPU's `name` and
+`power_limit` as attributes. A Strata that names no GPUs creates none of
+these.
 
 ### Experts
 

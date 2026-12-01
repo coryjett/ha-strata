@@ -275,13 +275,13 @@ SENSOR_DESCRIPTIONS = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     # --- host hardware (gpu_mem_total_gib rides on gpu_mem_used_gib,
-    #     gpu_power_limit_w on gpu_power_w; CPU and RAM stay primary) --
+    #     gpu_power_limit_w on gpu_power_w; GPU load/VRAM/temperature/
+    #     power, CPU and RAM stay primary, PCIe and disk are diagnostic)
     SensorEntityDescription(
         key="gpu_util_pct",
         translation_key="gpu_util_pct",
         native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="gpu_mem_used_gib",
@@ -289,7 +289,6 @@ SENSOR_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfInformation.GIBIBYTES,
         device_class=SensorDeviceClass.DATA_SIZE,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="gpu_temp_c",
@@ -297,7 +296,6 @@ SENSOR_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="gpu_power_w",
@@ -305,7 +303,6 @@ SENSOR_DESCRIPTIONS = (
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SensorEntityDescription(
         key="pcie_mb_s",
@@ -353,8 +350,9 @@ SENSOR_DESCRIPTIONS = (
     ),
 )
 
-# One set of these per GPU index seen in the first poll; the GPU's
-# name and power limit ride along as attributes of each.
+# One set of these per GPU index seen in the first poll, diagnostic so
+# a multi-GPU box does not crowd the device page; the GPU's name and
+# power limit ride along as attributes of each.
 GPU_METRICS = (
     # (per-GPU field from summarize()'s gpus entry, name suffix,
     #  unit, device class — HA has no percentage device class)
@@ -382,6 +380,7 @@ def gpu_sensor_descriptions(gpus):
                     native_unit_of_measurement=unit,
                     device_class=device_class,
                     state_class=SensorStateClass.MEASUREMENT,
+                    entity_category=EntityCategory.DIAGNOSTIC,
                 ),
                 gpu,
                 field,
