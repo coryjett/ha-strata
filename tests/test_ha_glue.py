@@ -689,9 +689,11 @@ def entity_descriptions(module):
 
 def test_the_core_imports_no_homeassistant():
     """The brief says it in capitals: strata_client.py has no
-    homeassistant imports. That is what lets the plain-pytest suite run
-    the file the integration actually ships; one HA import there and the
-    tool's suite is uncollectable and the core is untested."""
+    homeassistant imports. That is what lets the suite run the file the
+    integration actually ships, harness or not — CI installs the HA test
+    harness, but the loader and these checks never import the package;
+    one HA import there and a harness-free run of the core is
+    uncollectable, so the core is untested off-CI."""
     tree = ast.parse((PACKAGE / "strata_client.py").read_text(encoding="utf-8"))
     imported = []
     for node in ast.walk(tree):
