@@ -1,13 +1,15 @@
 """Config flow for the strata integration.
 
 The user step asks for the Strata URL (default ``http://localhost:8080``
-— nothing lab-specific) and an optional API key, and validates with
-``get_health``. The options flow sets the polling interval and the
-Assist endpoint — ``strata`` (this server's own ``/v1``, the default)
-or ``custom`` (any OpenAI-compatible base URL plus optional key,
-validated with ``list_models``) — then the model (from that endpoint's
-``/v1/models``), an optional prompt, the Home Assistant LLM API, max
-tokens and temperature.
+— nothing lab-specific) and an optional API key, validates with
+``get_health``, and stores the model that ``/health`` reports as the
+entry's model option, so Assist and AI Tasks work before Configure is
+ever opened (issue #12). The options flow sets the polling interval
+and the Assist endpoint — ``strata`` (this server's own ``/v1``, the
+default) or ``custom`` (any OpenAI-compatible base URL plus optional
+key, validated with ``list_models``) — then the model (from that
+endpoint's ``/v1/models``), an optional prompt, the Home Assistant
+LLM API, max tokens and temperature.
 """
 
 import voluptuous as vol
@@ -68,9 +70,17 @@ class StrataConfigFlow(ConfigFlow, domain=DOMAIN):
             except ConnectError:
                 errors["base"] = "cannot_connect"
             else:
+                # The model /health reports becomes the entry's model
+                # option (issue #12): a fresh entry answers Assist and
+                # AI Tasks without anyone opening Configure. The other
+                # options keep their reader-side defaults.
+                options = {}
+                if health.get("model"):
+                    options[CONF_MODEL] = health["model"]
                 return self.async_create_entry(
                     title=str(health.get("model") or url),
                     data={CONF_URL: url, CONF_API_KEY: api_key},
+                    options=options,
                 )
 
         return self.async_show_form(
