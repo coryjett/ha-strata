@@ -4,10 +4,8 @@ test loader (tests/strata_client.py) and the suite imports it as plain
 
 The loader imports custom_components/strata/strata_client.py by path,
 so the suite exercises exactly the file Home Assistant runs. Nothing
-here imports the integration package itself: the harness-free tests
-reach the core through the loader, and the tests that do import the
-package (tests/test_init.py) run under the HA test harness pinned in
-requirements_test.txt.
+here imports the integration package itself, which needs homeassistant
+and is not importable in this suite.
 """
 
 import pathlib
