@@ -156,15 +156,19 @@ def _messages(chat_log):
     return messages
 
 
-def chat_settings(entry: ConfigEntry) -> dict:
+def chat_settings(hass: HomeAssistant, entry: ConfigEntry) -> dict:
     """Resolve one entry's data + options into a chat settings dict.
 
     ``llm_api`` is the Home Assistant LLM API to offer the model —
     ``assist``, or None when the options say the model gets no tools.
-    The AI Task platform (ai_task.py) calls this too, which is what
-    keeps both platforms on the same endpoint, key, model and max
-    tokens. An options change reloads the entry, so reading it here is
-    enough.
+    The model is the explicit option; with none set it falls back to
+    what this entry's coordinator last read from ``/health``, so an
+    entry created before the option existed (or one set up while
+    Strata had no model loaded) still answers without a visit to
+    Configure — issue #12. The AI Task platform (ai_task.py) calls
+    this too, which is what keeps both platforms on the same endpoint,
+    key, model and max tokens. An options change reloads the entry, so
+    reading it here is enough.
     """
     data, options = entry.data, entry.options
     if options.get(CONF_ASSIST_ENDPOINT) == ENDPOINT_CUSTOM:
@@ -174,10 +178,15 @@ def chat_settings(entry: ConfigEntry) -> dict:
         base = data[CONF_URL]
         key = data.get(CONF_API_KEY) or None
     llm_api = options.get(CONF_LLM_API, LLM_API_ASSIST)
+    model = options.get(CONF_MODEL)
+    if not model:
+        coordinator = hass.data.get(DOMAIN, {}).get(entry.entry_id)
+        if coordinator is not None and coordinator.data:
+            model = coordinator.data.get("model")
     return {
         "base": base,
         "key": key,
-        "model": options.get(CONF_MODEL),
+        "model": model,
         "prompt": options.get(CONF_PROMPT) or "",
         "llm_api": None if llm_api == LLM_API_NONE else LLM_API_ASSIST,
         "max_tokens": options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
@@ -245,8 +254,10 @@ class StrataConversationEntity(ConversationEntity):
         is re-read every round, which is how the model sees the tool
         results Home Assistant produced.
         """
-        settings = chat_settings(self._entry)
+        settings = chat_settings(self.hass, self._entry)
         if not settings["model"]:
+            # Neither an explicit option nor a model ever seen from
+            # /health: there is nothing to send the chat to.
             raise HomeAssistantError(
                 "Strata: choose the model in the integration's settings "
                 "before using it for Assist")

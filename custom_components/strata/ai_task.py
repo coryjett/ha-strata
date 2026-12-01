@@ -125,8 +125,10 @@ class StrataAITaskEntity(AITaskEntity):
         reply that is not JSON raises the same HomeAssistantError the
         reference integrations raise.
         """
-        settings = chat_settings(self._entry)
+        settings = chat_settings(self.hass, self._entry)
         if not settings["model"]:
+            # Neither an explicit option nor a model ever seen from
+            # /health: there is nothing to send the task to.
             raise HomeAssistantError(
                 "Strata: choose the model in the integration's settings "
                 "before using it for AI Tasks")
