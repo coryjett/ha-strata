@@ -409,7 +409,7 @@ def test_get_metrics_http_500_is_connect_error():
         get_metrics("http://box:8080", session)
 
 
-def test_urllib_session_maps_socket_failure(monkeypatch):
+def test_urllib_session_maps_socket_failure(monkeypatch):  # verifier: guard-test
     # The DEFAULT session's error mapping, without any network: the
     # connect step of the HTTP stack raises exactly what a refused
     # connection raises (CI's harness blocks real sockets, so nothing
