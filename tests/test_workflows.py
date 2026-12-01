@@ -4,14 +4,17 @@ GitHub Actions does not run here, so these checks are the only guard
 the pipelines have: both files must parse as YAML and carry the
 pieces the pipelines are made of — HACS validation and hassfest on
 every push and pull request plus nightly (the catalog and the actions
-move under commits that did not touch this repo), and the suite on
-Python 3.14 with the harness pinned in requirements_test.txt.
+move under commits that did not touch this repo), the suite on
+Python 3.14 with the harness pinned in requirements_test.txt, and the
+root pytest.ini that puts the harness's async fixtures in
+pytest-asyncio's auto mode.
 
 One YAML gotcha matters to every check here: YAML 1.1 reads the bare
 `on:` key as the boolean True, while GitHub reads it as the string.
 triggers() accepts either spelling.
 """
 
+import configparser
 import pathlib
 
 import yaml
@@ -137,3 +140,21 @@ def test_requirements_test_txt_is_that_one_pin():
     assert pins == [HARNESS_PIN], (
         f"requirements_test.txt is that one pin — the harness pins Home "
         f"Assistant itself; found {pins}")
+
+
+def test_pytest_ini_gives_the_harness_asyncio_auto_mode():
+    """Every pytest-homeassistant-custom-component fixture is async:
+    without pytest-asyncio in auto mode each test errors with
+    PytestRemovedIn9Warning ("requested an async fixture ... with no
+    plugin or hook that handled it"), which is how the first CI run of
+    the suite died. The harness expects this exact pair."""
+    ini = configparser.ConfigParser()
+    assert ini.read(ROOT / "pytest.ini"), (
+        "the repo-root pytest.ini is missing or empty")
+    options = ini["pytest"]
+    assert options["asyncio_mode"] == "auto", (
+        "asyncio_mode = auto: the harness's async fixtures need "
+        "pytest-asyncio's auto mode")
+    assert options["asyncio_default_fixture_loop_scope"] == "function", (
+        "asyncio_default_fixture_loop_scope = function: one fresh event "
+        "loop per test, which is what the harness expects")

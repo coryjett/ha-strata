@@ -103,13 +103,27 @@ def test_translations_en_equals_strings():  # verifier: guard-test
         "builds one from the other and the catalog checks they agree")
 
 
+def test_manifest_has_no_homeassistant_key():
+    """hassfest fails a custom integration whose manifest carries a
+    `homeassistant` key ("Invalid manifest: not a valid option at
+    'homeassistant'"): the minimum Home Assistant release is declared
+    in hacs.json, and nowhere else."""
+    assert "homeassistant" not in manifest(), (
+        "hassfest rejects the manifest's `homeassistant` key; the "
+        "minimum release belongs in hacs.json")
+
+
 def test_hacs_json_agrees_with_the_manifest():
     with open(ROOT / "hacs.json", encoding="utf-8") as fh:
         hacs = json.load(fh)
-    assert hacs["name"], "hacs.json has no name"
-    assert hacs["homeassistant"] == manifest()["homeassistant"], (
-        "hacs.json and the manifest must name the same minimum Home "
-        "Assistant release")
+    assert hacs["name"] == manifest()["name"], (
+        "hacs.json and the manifest must name the integration the same")
+    # hacs.json is the one place the minimum Home Assistant release is
+    # declared (test_manifest_has_no_homeassistant_key), and the
+    # fixtures in tests/fixtures/ha/ pin the platforms' code to it.
+    assert re.fullmatch(r"\d{4}\.\d+\.\d+", str(hacs["homeassistant"])), (
+        f"hacs.json homeassistant {hacs['homeassistant']!r} is not a "
+        "Home Assistant release (YYYY.M.N)")
     assert hacs["render_readme"] is True, (
         "render_readme: HACS renders README.md as the long description")
 

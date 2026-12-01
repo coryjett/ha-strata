@@ -36,7 +36,7 @@
           "custom_api_key": "API key (leave empty if the endpoint has none)"
         },
         "data_description": {
-          "custom_base_url": "The endpoint's base URL, with or without /v1, e.g. https://llm.example.net/v1"
+          "custom_base_url": "The endpoint's base URL, with or without /v1, e.g. {example_url}"
         }
       },
       "model": {
@@ -62,19 +62,19 @@
       "cannot_connect": "Could not reach that endpoint (GET /v1/models failed).",
       "auth_failed": "The endpoint answered 401/403: it needs an API key.",
       "no_models": "The endpoint listed no models."
+    }
+  },
+  "selector": {
+    "assist_endpoint": {
+      "option": {
+        "strata": "This Strata server (/v1)",
+        "custom": "Custom OpenAI-compatible endpoint"
+      }
     },
-    "selector": {
-      "assist_endpoint": {
-        "option": {
-          "strata": "This Strata server (/v1)",
-          "custom": "Custom OpenAI-compatible endpoint"
-        }
-      },
-      "llm_api": {
-        "option": {
-          "assist": "Home Assistant tools (assist)",
-          "none": "No tools"
-        }
+    "llm_api": {
+      "option": {
+        "assist": "Home Assistant tools (assist)",
+        "none": "No tools"
       }
     }
   },

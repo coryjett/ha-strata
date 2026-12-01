@@ -29,13 +29,18 @@ import pathlib
 
 import strata_client
 
-PACKAGE = (pathlib.Path(__file__).parents[1]
-           / "custom_components" / "strata")
+ROOT = pathlib.Path(__file__).parents[1]
+PACKAGE = ROOT / "custom_components" / "strata"
 HA_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "ha"
 
 
 def read_json(name):
     with open(PACKAGE / name, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_root_json(name):
+    with open(ROOT / name, encoding="utf-8") as fh:
         return json.load(fh)
 
 
@@ -60,11 +65,11 @@ def test_manifest_keys():
     assert manifest["requirements"] == []
     assert "conversation" in manifest["dependencies"]
     assert manifest["version"]
-    # The conversation platform is written against this Home Assistant
-    # release (fixtures/ha/ records its names), so the manifest says it
-    # is the minimum rather than letting an older HA load a platform
-    # whose imports do not exist there.
-    assert manifest["homeassistant"] == "2026.11.0"
+    # No `homeassistant` key: hassfest rejects it for custom
+    # integrations (test_packaging pins that). The minimum release the
+    # platforms are written against — the release fixtures/ha/ records
+    # its names from — is declared in hacs.json instead.
+    assert "homeassistant" not in manifest
 
 
 def test_every_module_compiles():
@@ -91,6 +96,26 @@ def test_strings_cover_every_flow_step():
     for step in ("init", "custom", "model", "assist"):
         assert step in strings["options"]["step"], (
             f"strings.json options has no {step} step")
+
+
+def test_selector_translations_are_top_level():
+    """hassfest's config-flow schema has no `selector` under `options`
+    ("not a valid option at 'options.selector'"): selector option
+    translations are a TOP-LEVEL section, sibling of config, options
+    and entity. Both files are checked; test_packaging keeps them
+    identical."""
+    for name in ("strings.json", "translations/en.json"):
+        strings = read_json(name)
+        assert "selector" not in strings["options"], (
+            f"{name}: selector translations under options are rejected "
+            "by hassfest — they belong at the top level")
+        assert "selector" in strings, (
+            f"{name} has no top-level selector section")
+        for key, labels in (("assist_endpoint", {"strata", "custom"}),
+                            ("llm_api", {"assist", "none"})):
+            assert set(strings["selector"][key]["option"]) == labels, (
+                f"{name}: top-level selector.{key}.option does not label "
+                "exactly the choices the flow offers")
 
 
 def test_const_domain_matches_manifest():
@@ -128,8 +153,8 @@ def test_options_flow_names_both_endpoint_choices():
     flow = (PACKAGE / "config_flow.py").read_text(encoding="utf-8")
     assert "ENDPOINT_CHOICES" in flow and "ENDPOINT_CUSTOM" in flow
 
-    options = read_json("strings.json")["options"]["selector"]
-    assert set(options["assist_endpoint"]["option"]) == {"strata", "custom"}
+    selector = read_json("strings.json")["selector"]
+    assert set(selector["assist_endpoint"]["option"]) == {"strata", "custom"}
 
 
 def test_conversation_round_cap_is_ten():
@@ -172,16 +197,16 @@ def attributes_of(tree, name):
 
 def test_the_recorded_api_surface_is_the_declared_version():
     """Every guard below checks the platform against a recorded Home
-    Assistant release. If a fixture is from a different one than the
-    manifest declares, the guard proves nothing, so say which release and
-    which bytes each came from — and check they agree."""
-    declared = read_json("manifest.json")["homeassistant"]
+    Assistant release. If a fixture is from a different one than
+    hacs.json declares, the guard proves nothing, so say which release
+    and which bytes each came from — and check they agree."""
+    declared = read_root_json("hacs.json")["homeassistant"]
     for name in ("conversation_exports.json", "conversation_entity.json",
                  "chat_log.json", "llm_helper.json"):
         fixture = ha_fixture(name)
         assert fixture["homeassistant"] == declared, (
-            f"{name} records HA {fixture['homeassistant']} but the "
-            f"manifest requires {declared}")
+            f"{name} records HA {fixture['homeassistant']} but "
+            f"hacs.json requires {declared}")
         assert f"/{fixture['homeassistant']}/" in fixture["source"], (
             f"{name}: {fixture['source']} is not pinned to the release "
             "it claims, so the names in it could move under this test")
@@ -826,18 +851,19 @@ def ha_attr_names(source, cls):
 
 def test_device_classes_and_units_exist():
     """Every device class, state class, entity category and unit the
-    sensor platform names must exist in Home Assistant at the manifest's
-    minimum: naming a member the enum lacks raises AttributeError while
-    the platform is imported, HA logs an ImportError and the entry never
-    sets up — the binary-sensor fix on this repo was exactly that bug.
+    sensor platform names must exist in Home Assistant at the minimum
+    release hacs.json declares: naming a member the enum lacks raises
+    AttributeError while the platform is imported, HA logs an
+    ImportError and the entry never sets up — the binary-sensor fix on
+    this repo was exactly that bug.
     Checked against the recorded upstream surfaces (fixtures/ha/
     sensor_enums.json and const_units.json), not from memory."""
-    declared = read_json("manifest.json")["homeassistant"]
+    declared = read_root_json("hacs.json")["homeassistant"]
     enums = ha_fixture("sensor_enums.json")
     consts = ha_fixture("const_units.json")
     for fixture in (enums, consts):
         assert fixture["homeassistant"] == declared, (
-            f"records HA {fixture['homeassistant']} but the manifest "
+            f"records HA {fixture['homeassistant']} but hacs.json "
             f"requires {declared}")
         assert f"/{fixture['homeassistant']}/" in fixture["source"], (
             f"{fixture['source']} is not pinned to the release it claims, "
