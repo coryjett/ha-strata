@@ -436,8 +436,9 @@ class StrataSensor(StrataEntity, SensorEntity):
 
 
 class StrataGpuSensor(StrataEntity, SensorEntity):
-    """One metric of one GPU; the value lives in the coordinator dict's
-    per-GPU entry, and the GPU's name and power limit ride along as
+    """One metric of one GPU. The gpu passed at setup is the first
+    poll's entry — its index re-finds the GPU in the latest poll's
+    dict for every value, and its name and power limit ride along as
     attributes."""
 
     def __init__(self, coordinator, description, gpu, field):

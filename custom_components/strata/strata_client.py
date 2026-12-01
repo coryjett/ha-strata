@@ -39,6 +39,7 @@ through ``str(err)`` or ``repr(err)`` into a log line.
 import json
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 DEFAULT_TIMEOUT = 10.0
 
@@ -200,6 +201,23 @@ def _per_request(total, requests):
     return round(total / requests, 1)
 
 
+def _utc_datetime(unix_time):
+    """A UNIX timestamp as a timezone-aware UTC datetime.
+
+    ``totals.since`` arrives as a float, but a TIMESTAMP sensor's
+    native_value must be a datetime carrying a tzinfo — Home Assistant
+    raises ValueError on anything else — so the conversion happens here,
+    once, rather than in the entity. A missing or unusable value is
+    unknown: None, never zero and never a crash.
+    """
+    if unix_time is None:
+        return None
+    try:
+        return datetime.fromtimestamp(unix_time, tz=timezone.utc)
+    except (OverflowError, OSError, TypeError, ValueError):
+        return None
+
+
 def _pcie_link(bottleneck):
     """'Gen3 x16' from hardware.gpu_pcie_bottleneck; None without it."""
     if not isinstance(bottleneck, dict):
@@ -213,7 +231,9 @@ def _pcie_link(bottleneck):
 def _gpu_entries(hardware):
     """The per-GPU values keyed by index, from ``hardware.gpus``; None
     when the Strata reports no GPU list at all. ``mem_used`` is GiB like
-    every other byte value; the rest ride through as reported."""
+    every other byte value; the rest ride through as reported. Each
+    entry carries its own ``index`` so a per-GPU sensor built from one
+    poll can re-find its GPU, by index, in the next poll's dict."""
     gpus = hardware.get("gpus")
     if not isinstance(gpus, list):
         return None
@@ -222,6 +242,7 @@ def _gpu_entries(hardware):
         if not isinstance(gpu, dict) or gpu.get("index") is None:
             continue
         entries[gpu["index"]] = {
+            "index": gpu["index"],
             "name": gpu.get("name"),
             "util": gpu.get("util"),
             "mem_used": _gib(gpu.get("mem_used")),
@@ -240,9 +261,12 @@ def summarize(health, metrics):
     key set is the integration's stable surface — sensors, the
     attributes hung off them (sensor.py's ATTRIBUTE_KEYS) and the
     per-GPU entity set are all built from it. Byte values come back as
-    GiB with one decimal and ratios as one-decimal percentages;
-    ``gpus`` is a dict keyed by GPU index (None when the Strata names
-    no GPUs), one entry per ``hardware.gpus`` element.
+    GiB with one decimal and ratios as one-decimal percentages, and
+    ``since`` comes back as a timezone-aware UTC datetime (the raw
+    UNIX float would make the TIMESTAMP sensor fail to write its
+    state). ``gpus`` is a dict keyed by GPU index (None when the
+    Strata names no GPUs), one entry per ``hardware.gpus`` element,
+    each entry carrying its own ``index``.
     """
     health = health or {}
     metrics = metrics or {}
@@ -293,7 +317,7 @@ def summarize(health, metrics):
                                           totals.get("requests")),
         "avg_output_tokens": _per_request(totals.get("output_tokens"),
                                           totals.get("requests")),
-        "since": totals.get("since"),
+        "since": _utc_datetime(totals.get("since")),
         # MoE experts resident in VRAM
         "experts_in_vram": engine.get("expert_slots"),
         "experts_total": engine.get("experts"),

@@ -10,6 +10,7 @@ capture they were trimmed from.
 
 import json
 import pathlib
+from datetime import datetime, timezone
 
 import pytest
 
@@ -234,7 +235,11 @@ def test_metrics_parse_full_capture():
         totals["prompt_tokens"] / totals["requests"], 1)
     assert values["avg_output_tokens"] == round(
         totals["output_tokens"] / totals["requests"], 1)
-    assert values["since"] == totals["since"]
+    # the capture holds a raw UNIX float; a TIMESTAMP sensor's
+    # native_value must be a timezone-aware datetime, not a float
+    assert values["since"] == datetime.fromtimestamp(
+        totals["since"], tz=timezone.utc)
+    assert values["since"].tzinfo is not None
 
     assert values["experts_in_vram"] == engine["expert_slots"]
     assert values["experts_total"] == engine["experts"]

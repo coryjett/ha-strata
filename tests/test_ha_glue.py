@@ -668,7 +668,9 @@ def test_device_classes_and_units_exist():
 def run_gpu_plan():
     """sensor.py's GPU_METRICS and gpu_sensor_descriptions, extracted by
     AST and run with stubbed Home Assistant names: they touch no other
-    HA API, so the suite can execute the real per-GPU plan builder."""
+    HA API, so the suite can execute the real per-GPU plan builder.
+    The stubbed description reads as a dict for the checks below and by
+    attribute, like the real dataclass, for StrataGpuSensor."""
     source = (PACKAGE / "sensor.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
     wanted = {"GPU_METRICS", "gpu_sensor_descriptions"}
@@ -688,8 +690,21 @@ def run_gpu_plan():
         def __getattr__(self, name):
             return name
 
+    class _Description:
+        """Stands in for SensorEntityDescription: the checks below read
+        the built descriptions as dicts, while StrataGpuSensor reads
+        .key off them like off the real dataclass."""
+        def __init__(self, **kwargs):
+            self.__dict__.update(kwargs)
+
+        def get(self, name, default=None):
+            return self.__dict__.get(name, default)
+
+        def __getitem__(self, name):
+            return self.__dict__[name]
+
     namespace = {
-        "SensorEntityDescription": lambda **kwargs: kwargs,
+        "SensorEntityDescription": _Description,
         "SensorDeviceClass": _AnyAttr(),
         "SensorStateClass": _AnyAttr(),
         "EntityCategory": _AnyAttr(),
@@ -703,13 +718,45 @@ def run_gpu_plan():
     return namespace["gpu_sensor_descriptions"], namespace["GPU_METRICS"]
 
 
+def run_gpu_sensor_class():
+    """sensor.py's StrataGpuSensor, extracted by AST and run with
+    stubbed bases: native_value and extra_state_attributes touch only
+    the coordinator dict and the GPU entry, so the suite can call the
+    real per-GPU value lookup without Home Assistant."""
+    source = (PACKAGE / "sensor.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and node.name == "StrataGpuSensor":
+            chunk = ast.get_source_segment(source, node)
+            break
+    else:
+        raise AssertionError("sensor.py has no StrataGpuSensor class")
+
+    class StrataEntity:
+        """Stub of coordinator.py's base: keeps what native_value
+        reads, the coordinator, and nothing else."""
+        def __init__(self, coordinator, key):
+            self.coordinator = coordinator
+
+    class SensorEntity:
+        pass
+
+    namespace = {"StrataEntity": StrataEntity, "SensorEntity": SensorEntity}
+    exec(compile(chunk, "<sensor.py StrataGpuSensor>", "exec"), namespace)
+    return namespace["StrataGpuSensor"]
+
+
 def test_per_gpu_sensors_follow_the_gpu_list():
     """Two GPUs in the live capture give two sets of per-GPU sensors
-    with the index in the name; a Strata with no hardware.gpus (None or
-    an empty list) gives none."""
-    capture = strata_client.summarize({}, json.loads(
+    with the index in the name, and every one of them reads its GPU's
+    value out of the coordinator dict — not unknown, which is what the
+    broken index lookup made all eight read; a Strata with no
+    hardware.gpus (None or an empty list) gives none."""
+    metrics_body = json.loads(
         (pathlib.Path(__file__).parent / "fixtures" / "live" /
-         "metrics.json").read_text(encoding="utf-8"))["response"])["gpus"]
+         "metrics.json").read_text(encoding="utf-8"))["response"]
+    raw_gpus = {gpu["index"]: gpu for gpu in metrics_body["hardware"]["gpus"]}
+    capture = strata_client.summarize({}, metrics_body)["gpus"]
     assert len(capture) == 2, (
         "the live capture must carry two GPUs for this test to mean "
         "anything")
@@ -734,6 +781,45 @@ def test_per_gpu_sensors_follow_the_gpu_list():
     assert all(description.get("entity_category") == "DIAGNOSTIC"
                for description, _, _ in built), (
         "per-GPU descriptions are not all EntityCategory.DIAGNOSTIC")
+
+    # The values themselves, through the real sensor class: each one
+    # re-finds its GPU, by the index in its name, in the coordinator
+    # dict — the review found every one reading unknown because the
+    # lookup used a field the entries did not carry.
+    sensor_cls = run_gpu_sensor_class()
+
+    class Coordinator:
+        def __init__(self, data):
+            self.data = data
+
+    expected = {
+        "util": lambda gpu: gpu["util"],
+        "mem_used": lambda gpu: round(gpu["mem_used"] / 2**30, 1),
+        "temp": lambda gpu: gpu["temp"],
+        "power": lambda gpu: gpu["power"],
+    }
+    coordinator = Coordinator(strata_client.summarize({}, metrics_body))
+    made = {}
+    for description, gpu, field in built:
+        made[description["name"]] = (
+            sensor_cls(coordinator, description, gpu, field), field)
+    for name, (sensor, field) in made.items():
+        index = int(name.split()[1])
+        want = expected[field](raw_gpus[index])
+        assert sensor.native_value == want, (
+            f"{name} reads {sensor.native_value!r}, not the capture's {want!r}")
+        attrs = sensor.extra_state_attributes
+        assert attrs["name"] == raw_gpus[index]["name"]
+        assert attrs["power_limit"] == raw_gpus[index]["power_limit"]
+
+    # A later poll moves the values: the sensor reads the coordinator's
+    # current dict, not the first-poll entry it was built from (which
+    # only stays around for the attributes).
+    repoll = json.loads(json.dumps(metrics_body))
+    repoll["hardware"]["gpus"][0]["util"] = raw_gpus[0]["util"] + 11
+    coordinator.data = strata_client.summarize({}, repoll)
+    assert made["GPU 0 load"][0].native_value == raw_gpus[0]["util"] + 11
+
     assert plan([]) == []
     assert plan(None) == []
 
