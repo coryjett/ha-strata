@@ -93,6 +93,20 @@ def test_manifest_version_is_semver():  # verifier: guard-test
         "is this with a leading v (docs/development.md)")
 
 
+def test_manifest_version_matches_docs():  # verifier: guard-test
+    """README.md and docs/ state the current version (docs/development.md
+    gives it as the tag example); bump the manifest and the docs in step,
+    or the release tag and the manifest version disagree."""
+    version = manifest()["version"]
+    prose = [ROOT / "README.md"] + sorted((ROOT / "docs").glob("*.md"))
+    for path in prose:
+        for match in re.finditer(r"\d+\.\d+\.\d+",
+                                 path.read_text(encoding="utf-8")):
+            assert match.group(0) == version, (
+                f"{path.relative_to(ROOT)} states version "
+                f"{match.group(0)}, but the manifest says {version}")
+
+
 def test_translations_en_equals_strings():  # verifier: guard-test
     with open(PACKAGE / "strings.json", encoding="utf-8") as fh:
         strings = json.load(fh)
