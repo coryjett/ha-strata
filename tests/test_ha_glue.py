@@ -234,7 +234,7 @@ def attributes_of(tree, name):
             and isinstance(node.value, ast.Name) and node.value.id == name}
 
 
-def test_the_recorded_api_surface_is_the_declared_version():
+def test_the_recorded_api_surface_is_the_declared_version():  # verifier: guard-test
     """Every guard below checks the platform against a recorded Home
     Assistant release. If a fixture is from a different one than
     hacs.json declares, the guard proves nothing, so say which release
@@ -890,7 +890,7 @@ def ha_attr_names(source, cls):
             and isinstance(node.value, ast.Name) and node.value.id == cls}
 
 
-def test_device_classes_and_units_exist():
+def test_device_classes_and_units_exist():  # verifier: guard-test
     """Every device class, state class, entity category and unit the
     sensor platform names must exist in Home Assistant at the minimum
     release hacs.json declares: naming a member the enum lacks raises

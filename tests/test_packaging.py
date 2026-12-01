@@ -113,7 +113,7 @@ def test_manifest_has_no_homeassistant_key():
         "minimum release belongs in hacs.json")
 
 
-def test_hacs_json_agrees_with_the_manifest():
+def test_hacs_json_agrees_with_the_manifest():  # verifier: guard-test
     with open(ROOT / "hacs.json", encoding="utf-8") as fh:
         hacs = json.load(fh)
     assert hacs["name"] == manifest()["name"], (

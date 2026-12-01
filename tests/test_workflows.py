@@ -184,7 +184,7 @@ def run_lines(workflow):
             for step in job["steps"]]
 
 
-def test_the_parser_reads_the_workflow_subset():
+def test_the_parser_reads_the_workflow_subset():  # verifier: guard-test
     """parse_yaml() is the only YAML the suite has, so the checks below
     are only as good as it is: this sample exercises every construct
     the two workflow files use — comments, empty values, `{}`, a
