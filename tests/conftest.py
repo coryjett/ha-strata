@@ -19,7 +19,8 @@ banning a module-level ``import yaml``: a module-level import of a
 CI-only dependency stops the harness-free half of the suite at
 collection in a venv without it. Without the harness the name stays
 unbound — and the only tests that request it live in test_init.py,
-which cannot be imported without the harness anyway.
+whose own importorskip guards skip that module wholesale without the
+harness, so the unbound name is never requested.
 """
 
 try:

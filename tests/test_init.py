@@ -12,6 +12,13 @@ network. The canned answers are the recorded fixtures: health.json,
 the verbatim /metrics capture under fixtures/live/, and a /v1/models
 body naming the recorded model id.
 
+CI installs the harness (tests.yml installs requirements_test.txt),
+so the tests run in full there. The suite also runs in venvs that
+never saw requirements_test.txt — the static checks need no Home
+Assistant — and there the importorskip guards below skip this whole
+module at collection instead of erroring, which would interrupt the
+run and take the harness-free half of the suite down with it.
+
 What each test pins:
 
 * test_config_flow_creates_entry — the user step validates with
@@ -29,6 +36,13 @@ import json
 import pathlib
 
 import pytest
+
+# Skip this module, not the run, when the CI-only harness is absent
+# (see the docstring). Everything below — homeassistant, the harness's
+# MockConfigEntry, and custom_components.strata itself — needs it.
+pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("homeassistant")
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
