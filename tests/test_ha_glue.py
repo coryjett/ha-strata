@@ -899,7 +899,11 @@ def test_device_classes_and_units_exist():  # verifier: guard-test
     ImportError and the entry never sets up — the binary-sensor fix on
     this repo was exactly that bug.
     Checked against the recorded upstream surfaces (fixtures/ha/
-    sensor_enums.json and const_units.json), not from memory."""
+    sensor_enums.json and const_units.json), not from memory.
+    tests/test_init.py now proves the same thing live — a member the
+    enum lacks leaves the entry out of LOADED inside the harness's
+    Home Assistant — but that half runs only where CI installed the
+    harness; this mirror is the half that runs everywhere."""
     declared = read_root_json("hacs.json")["homeassistant"]
     enums = ha_fixture("sensor_enums.json")
     consts = ha_fixture("const_units.json")
