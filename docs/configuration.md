@@ -23,6 +23,16 @@ Open the integration's **⋮ → Configure** menu.
 | Home Assistant tools | `assist` | `assist` lets the model control your devices through Home Assistant's LLM API (up to 10 tool rounds per turn); `none` is plain chat. |
 | Max tokens / temperature | 512 / 0.7 | Generation settings. |
 
+## Example dashboard
+
+[`examples/dashboard.yaml`](../examples/dashboard.yaml) is a ready-made sections dashboard — the
+Status, Throughput and Memory & cache sections of the sample screenshot, built only from core
+cards and this integration's entities (the screenshot's Hardware column shows other
+integrations' entities).
+To use it: **Settings → Dashboards → Add dashboard**, then open the new dashboard's
+**⋮ → Raw configuration editor** and paste the file in. Its entity ids assume the default
+device name `Strata`; if your entry's device has another name, adjust the `strata_` prefix.
+
 ## Using the Assist agent
 
 The integration never replaces Home Assistant's default agent. To use it, open

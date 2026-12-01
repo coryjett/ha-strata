@@ -1,0 +1,96 @@
+# Example dashboard for the Strata integration, built only from Home
+# Assistant core cards (tile, history-graph, heading, markdown) and
+# this integration's entities. Paste it into a new dashboard's Raw
+# configuration editor: Settings → Dashboards → Add dashboard, then
+# the ⋮ menu on the new dashboard.
+#
+# The entity ids use this integration's default naming for an entry
+# titled "Strata": the device is named "Strata" and Home Assistant
+# builds each id from that name. If your entry's device has another
+# name, adjust the "strata_" prefix in every id below.
+
+views:
+  - title: Strata
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Status
+            icon: mdi:information-outline
+          - type: tile
+            entity: binary_sensor.strata_up
+          - type: tile
+            entity: sensor.strata_state
+          - type: tile
+            entity: sensor.strata_queued_requests
+          - type: tile
+            entity: sensor.strata_model
+          - type: tile
+            entity: sensor.strata_engine_version
+          - type: tile
+            entity: sensor.strata_drafting
+          - type: tile
+            name: Generating now
+            entity: sensor.strata_tokens_per_second
+          - type: tile
+            name: Mean decode
+            entity: sensor.strata_mean_tokens_per_second
+          - type: tile
+            name: Mean prefill
+            entity: sensor.strata_mean_prefill_tokens_per_second
+          - type: history-graph
+            title: Busy
+            hours_to_show: 24
+            entities:
+              - binary_sensor.strata_busy
+          - type: markdown
+            title: About
+            content: >-
+              Every value here comes from Strata's own `/health` and
+              `/metrics`, read on the interval set in the integration's
+              options. A poll that fails marks the entities
+              unavailable, never zero.
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Throughput, 24 h
+            icon: mdi:chart-line
+          - type: history-graph
+            title: Tokens per second
+            hours_to_show: 24
+            entities:
+              - sensor.strata_tokens_per_second
+              - sensor.strata_mean_tokens_per_second
+          - type: history-graph
+            title: Queued requests
+            hours_to_show: 24
+            entities:
+              - sensor.strata_queued_requests
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Memory & cache
+            icon: mdi:memory
+          - type: tile
+            entity: sensor.strata_vram_free
+          - type: tile
+            entity: sensor.strata_max_context
+          - type: tile
+            entity: sensor.strata_conversation_cache_parked
+          - type: tile
+            entity: sensor.strata_conversation_cache_slots
+          - type: tile
+            entity: sensor.strata_conversation_cache_restores
+          - type: tile
+            entity: sensor.strata_prompt_tokens
+          - type: tile
+            entity: sensor.strata_generated_tokens
+          - type: history-graph
+            title: VRAM free
+            hours_to_show: 24
+            entities:
+              - sensor.strata_vram_free
