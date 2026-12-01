@@ -696,6 +696,7 @@ def test_ai_task_key_never_in_errors():
     request = build_image_request("m", "what is on the snapshot?",
                                   [("image/jpeg", JPEG)])
     for session, exc_type in (
+        (FakeSession(response=FakeResponse(401, SECRET)), AuthError),
         (FakeSession(response=FakeResponse(403, SECRET)), AuthError),
         (FakeSession(error=ConnectionError("connection refused")),
          ConnectError),
