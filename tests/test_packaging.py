@@ -144,6 +144,45 @@ def test_readme_is_short_and_shows_its_images():  # verifier: guard-test
         assert (ROOT / image).is_file(), f"{image} is missing"
 
 
+def test_entities_doc_covers_the_new_entities():
+    """docs/entities.md keeps the Monitor-page groups (Live, Totals,
+    Hardware, Per GPU, Experts, Cache, Last request), names every new
+    entity, and documents the values that ride along as attributes
+    instead of getting entities. README.md's features gain hardware and
+    lifetime totals, still inside the line limit the test above keeps."""
+    doc = (ROOT / "docs" / "entities.md").read_text(encoding="utf-8")
+    for heading in ("### Live", "### Totals", "### Hardware",
+                    "### Per GPU", "### Experts", "### Cache",
+                    "### Last request"):
+        assert heading in doc, f"docs/entities.md has no {heading} group"
+    for name in (
+            "Phase", "Context fill",
+            "Total requests", "Total prompt tokens", "Total output tokens",
+            "Total reused tokens", "Prompt reuse", "Draft acceptance",
+            "Mean prompt tokens", "Mean output tokens", "Running since",
+            "Experts in VRAM",
+            "Conversation cache used", "Conversation cache evictions",
+            "Conversation cache parks",
+            "Conversation cache request reuse",
+            "Conversation cache last event",
+            "Last request duration", "Last request first token",
+            "Last request decode",
+            "GPU load", "GPU VRAM used", "GPU temperature", "GPU power",
+            "PCIe traffic", "PCIe link", "CPU load", "RAM used",
+            "Disk read", "Disk write"):
+        assert name in doc, f"docs/entities.md never mentions {name}"
+    for key in ("max_tokens", "elapsed_s", "reused", "experts_total",
+                "expert_cache_gib", "cache_budget_gib", "gpu_mem_total_gib",
+                "ram_total_gib", "gpu_power_limit_w", "last_finish",
+                "last_hit_rate_pct"):
+        assert key in doc, (
+            f"docs/entities.md does not document {key}, which shows up "
+            "as an attribute")
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for bullet in ("**Lifetime totals**", "**Hardware**"):
+        assert bullet in readme, f"README.md features lack {bullet}"
+
+
 def test_no_paid_edition_word():  # verifier: guard-test
     # Built from parts, not written out, so this file cannot itself
     # become the hit the scan reports. This is one free MIT project.

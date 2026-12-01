@@ -39,6 +39,7 @@ through ``str(err)`` or ``repr(err)`` into a log line.
 import json
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 DEFAULT_TIMEOUT = 10.0
 
@@ -173,20 +174,113 @@ def get_metrics(base_url, session=None, api_key=None):
     return _get_json(base_url, "/metrics", session, api_key)
 
 
+def _gib(byte_count):
+    """Bytes as GiB with one decimal; None stays None."""
+    return None if byte_count is None else round(byte_count / 2**30, 1)
+
+
+def _mib_to_gib(mebibytes):
+    """MiB as GiB with one decimal; None stays None."""
+    return None if mebibytes is None else round(mebibytes / 1024, 1)
+
+
+def _pct(numerator, denominator):
+    """A one-decimal percentage of two values; None when either side is
+    missing or the denominator is zero — a Strata that has served
+    nothing yet gives unknown, not a ZeroDivisionError and not a zero."""
+    if numerator is None or denominator is None or denominator == 0:
+        return None
+    return round(numerator / denominator * 100, 1)
+
+
+def _per_request(total, requests):
+    """A one-decimal per-request average; None on a missing count or a
+    Strata that has served no requests yet."""
+    if total is None or requests is None or requests == 0:
+        return None
+    return round(total / requests, 1)
+
+
+def _utc_datetime(unix_time):
+    """A UNIX timestamp as a timezone-aware UTC datetime.
+
+    ``totals.since`` arrives as a float, but a TIMESTAMP sensor's
+    native_value must be a datetime carrying a tzinfo — Home Assistant
+    raises ValueError on anything else — so the conversion happens here,
+    once, rather than in the entity. A missing or unusable value is
+    unknown: None, never zero and never a crash.
+    """
+    if unix_time is None:
+        return None
+    try:
+        return datetime.fromtimestamp(unix_time, tz=timezone.utc)
+    except (OverflowError, OSError, TypeError, ValueError):
+        return None
+
+
+def _pcie_link(bottleneck):
+    """'Gen3 x16' from hardware.gpu_pcie_bottleneck; None without it."""
+    if not isinstance(bottleneck, dict):
+        return None
+    gen, width = bottleneck.get("gen"), bottleneck.get("width")
+    if gen is None or width is None:
+        return None
+    return f"Gen{gen} x{width}"
+
+
+def _gpu_entries(hardware):
+    """The per-GPU values keyed by index, from ``hardware.gpus``; None
+    when the Strata reports no GPU list at all. ``mem_used`` is GiB like
+    every other byte value; the rest ride through as reported. Each
+    entry carries its own ``index`` so a per-GPU sensor built from one
+    poll can re-find its GPU, by index, in the next poll's dict."""
+    gpus = hardware.get("gpus")
+    if not isinstance(gpus, list):
+        return None
+    entries = {}
+    for gpu in gpus:
+        if not isinstance(gpu, dict) or gpu.get("index") is None:
+            continue
+        entries[gpu["index"]] = {
+            "index": gpu["index"],
+            "name": gpu.get("name"),
+            "util": gpu.get("util"),
+            "mem_used": _gib(gpu.get("mem_used")),
+            "temp": gpu.get("temp"),
+            "power": gpu.get("power"),
+            "power_limit": gpu.get("power_limit"),
+        }
+    return entries
+
+
 def summarize(health, metrics):
-    """One flat dict of sensor values from the two bodies.
+    """One dict of sensor values from the two bodies.
 
     Strata versions add and drop fields freely, so every read is a
     ``.get()``: a missing key gives ``None``, never an exception. The
-    key set is the integration's stable surface — sensors are built
-    from it.
+    key set is the integration's stable surface — sensors, the
+    attributes hung off them (sensor.py's ATTRIBUTE_KEYS) and the
+    per-GPU entity set are all built from it. Byte values come back as
+    GiB with one decimal and ratios as one-decimal percentages, and
+    ``since`` comes back as a timezone-aware UTC datetime (the raw
+    UNIX float would make the TIMESTAMP sensor fail to write its
+    state). ``gpus`` is a dict keyed by GPU index (None when the
+    Strata names no GPUs), one entry per ``hardware.gpus`` element,
+    each entry carrying its own ``index``.
     """
     health = health or {}
     metrics = metrics or {}
     engine = metrics.get("engine") or {}
     live = metrics.get("live") or {}
     cache = metrics.get("conversation_cache") or {}
+    totals = metrics.get("totals") or {}
+    hardware = metrics.get("hardware") or {}
+    requests = metrics.get("requests") or []
+    last = requests[0] if requests and isinstance(requests[0], dict) else {}
     state = live.get("state")
+    max_context = engine.get("max_context") or health.get("max_context")
+    pcie_rx = hardware.get("gpu_pcie_rx_mb")
+    pcie_tx = hardware.get("gpu_pcie_tx_mb")
     return {
         "up": health.get("status") == "ok" and health.get("loaded") is True,
         "model": engine.get("model") or health.get("model"),
@@ -199,12 +293,67 @@ def summarize(health, metrics):
         "prefill_tok_s_mean": live.get("prefill_tok_s_mean"),
         "prompt_tokens": live.get("prompt_tokens"),
         "generated": live.get("generated"),
-        "max_context": engine.get("max_context") or health.get("max_context"),
+        "max_context": max_context,
         "vram_free_mib": engine.get("vram_free_mib"),
         "cache_parked": cache.get("parked"),
         "cache_slots": cache.get("slots"),
         "cache_restores": cache.get("restores"),
         "drafting": engine.get("drafting"),
+        # the in-flight request, as the Monitor page shows it
+        "phase": live.get("phase"),
+        "elapsed_s": live.get("elapsed_s"),
+        "max_tokens": live.get("max_tokens"),
+        "reused": live.get("reused"),
+        "context_fill_pct": _pct(live.get("prompt_tokens"), max_context),
+        # lifetime totals, reset when Strata restarts
+        "total_requests": totals.get("requests"),
+        "total_prompt_tokens": totals.get("prompt_tokens"),
+        "total_output_tokens": totals.get("output_tokens"),
+        "total_reused_tokens": totals.get("reused"),
+        "reuse_pct": _pct(totals.get("reused"), totals.get("prompt_tokens")),
+        "draft_accept_pct": _pct(totals.get("drafts_accepted"),
+                                 totals.get("drafts_offered")),
+        "avg_prompt_tokens": _per_request(totals.get("prompt_tokens"),
+                                          totals.get("requests")),
+        "avg_output_tokens": _per_request(totals.get("output_tokens"),
+                                          totals.get("requests")),
+        "since": _utc_datetime(totals.get("since")),
+        # MoE experts resident in VRAM
+        "experts_in_vram": engine.get("expert_slots"),
+        "experts_total": engine.get("experts"),
+        "expert_cache_gib": _mib_to_gib(engine.get("expert_cache_mib")),
+        # conversation cache
+        "cache_used_gib": _gib(cache.get("bytes")),
+        "cache_budget_gib": _mib_to_gib(cache.get("budget_mib")),
+        "cache_evictions": cache.get("evictions"),
+        "cache_parks": cache.get("parks"),
+        "cache_requests_reused_pct": _pct(cache.get("requests_reused"),
+                                          cache.get("requests")),
+        "cache_last_event": cache.get("last_event"),
+        # requests[0] — the newest finished request
+        "last_duration_s": last.get("duration_s"),
+        "last_first_token_s": last.get("first_engine_token_s"),
+        "last_decode_tok_s": last.get("decode_tok_s"),
+        "last_hit_rate_pct": _pct(last.get("hit_rate"), 1),
+        "last_finish": last.get("finish"),
+        # host hardware, as NVML and psutil report it
+        "gpu_util_pct": hardware.get("gpu_util"),
+        "gpu_mem_used_gib": _gib(hardware.get("gpu_mem_used")),
+        "gpu_mem_total_gib": _gib(hardware.get("gpu_mem_total")),
+        # hardware.gpu_temp is the hottest card of hardware.gpus
+        "gpu_temp_c": hardware.get("gpu_temp"),
+        "gpu_power_w": hardware.get("gpu_power"),
+        "gpu_power_limit_w": hardware.get("gpu_power_limit"),
+        "pcie_mb_s": (None if pcie_rx is None and pcie_tx is None
+                      else round((pcie_rx or 0) + (pcie_tx or 0), 1)),
+        "pcie_link": _pcie_link(hardware.get("gpu_pcie_bottleneck")),
+        "cpu_pct": hardware.get("cpu"),
+        "ram_used_gib": _gib(hardware.get("ram_used")),
+        "ram_total_gib": _gib(hardware.get("ram_total")),
+        "disk_read_mb_s": hardware.get("disk_read_mb"),
+        "disk_write_mb_s": hardware.get("disk_write_mb"),
+        # one entry per hardware.gpus element, keyed by index
+        "gpus": _gpu_entries(hardware),
     }
 
 
