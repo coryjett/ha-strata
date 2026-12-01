@@ -30,6 +30,12 @@ What each test pins:
   init -> model -> assist.
 * test_conversation_agent_registered — the Assist agent entity exists
   once a model is set.
+
+Every test that sets an entry up also unloads it before finishing:
+async_unload_entry is part of what the lifecycle has to get right,
+and closing the lifecycle inside the test keeps the harness's ``hass``
+teardown from unloading our entries on its own — a failure there
+surfaces as a fixture error, far from the code that caused it.
 """
 
 import json
@@ -149,7 +155,7 @@ def add_entry(hass, options=None):
 
 
 async def test_config_flow_creates_entry(hass, enable_custom_integrations,
-                                         mock_http):
+                                         mock_http):  # verifier: guard-test
     """The user step: URL + optional key, validated with /health.
 
     There is no menu or metrics step in this flow — the user step is
@@ -176,11 +182,16 @@ async def test_config_flow_creates_entry(hass, enable_custom_integrations,
     await hass.async_block_till_done()
     assert result["result"].state is ConfigEntryState.LOADED
 
+    entry = result["result"]
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
 
 async def test_entry_sets_up_and_loads_platforms(hass,
                                                  enable_custom_integrations,
-                                                 mock_http):
-    """An entry reaches LOADED and every platform registers entities.
+                                                 mock_http):  # verifier: guard-test
+    """An entry reaches LOADED, every platform registers entities,
+    and the entry unloads cleanly.
 
     Platform names double as the entity_id domains, so one entity per
     domain in the entity registry is the proof that all four of
@@ -216,9 +227,15 @@ async def test_entry_sets_up_and_loads_platforms(hass,
     assert registry.async_get_entity_id("ai_task", DOMAIN,
                                         f"{entry.entry_id}-ai-task") is not None
 
+    # The unload path too: platforms go first, the coordinator is
+    # popped from hass.data, and the entry comes back NOT_LOADED.
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+    assert entry.entry_id not in hass.data[DOMAIN]
+
 
 async def test_options_flow_opens(hass, enable_custom_integrations,
-                                  mock_http):
+                                  mock_http):  # verifier: guard-test
     """options.async_init returns the init form.
 
     This is the check the 2026-11-30 incident needs: with
@@ -266,9 +283,12 @@ async def test_options_flow_opens(hass, enable_custom_integrations,
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED
 
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
+
 
 async def test_conversation_agent_registered(hass, enable_custom_integrations,
-                                             mock_http):
+                                             mock_http):  # verifier: guard-test
     """Once a model is set, the Assist agent entity exists.
 
     The conversation platform registers one entity per entry (its
@@ -285,3 +305,6 @@ async def test_conversation_agent_registered(hass, enable_custom_integrations,
         "conversation", DOMAIN, entry.entry_id)
     assert agent is not None, "no conversation entity for the entry"
     assert hass.states.get(agent) is not None
+
+    await hass.config_entries.async_unload(entry.entry_id)
+    assert entry.state is ConfigEntryState.NOT_LOADED
