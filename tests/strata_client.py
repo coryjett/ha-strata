@@ -1,5 +1,6 @@
 """The testable core of the strata integration, as an importable
-module for the plain-pytest suite.
+module for the pytest suite (CI runs that suite under the HA test
+harness, but this loader and the core it loads stay harness-free).
 
 The core itself is custom_components/strata/strata_client.py — that is
 the copy that ships when the integration is installed, and the glue

@@ -1,14 +1,18 @@
 """Tests for the strata integration's HTTP core.
 
-Plain pytest, no homeassistant package, every HTTP call stubbed — the
-session seam of custom_components/strata/strata_client.py (imported
-through the tests/strata_client.py loader, so the tests exercise
-exactly the file that ships). The fixtures are the recorded /health
-and /metrics answers; fixtures/live/metrics.json is the verbatim
-capture they were trimmed from.
+No homeassistant import, every HTTP call stubbed — CI runs this
+suite under pytest-homeassistant-custom-component, which blocks real
+sockets, so even the connect-failure test stubs the HTTP stack's
+connect step instead of dialling out. The session seam of
+custom_components/strata/strata_client.py is imported through the
+tests/strata_client.py loader, so the tests exercise exactly the
+file that ships. The fixtures are the recorded /health and /metrics
+answers; fixtures/live/metrics.json is the verbatim capture they
+were trimmed from.
 """
 
 import base64
+import http.client
 import json
 import pathlib
 from datetime import datetime, timezone
@@ -405,11 +409,19 @@ def test_get_metrics_http_500_is_connect_error():
         get_metrics("http://box:8080", session)
 
 
-def test_urllib_session_maps_socket_failure():
-    # The DEFAULT session's error mapping, without any network: nothing
-    # listens on 127.0.0.1:1, and that must land as ConnectError.
-    with pytest.raises(ConnectError):
+def test_urllib_session_maps_socket_failure(monkeypatch):  # verifier: guard-test
+    # The DEFAULT session's error mapping, without any network: the
+    # connect step of the HTTP stack raises exactly what a refused
+    # connection raises (CI's harness blocks real sockets, so nothing
+    # may be opened here); urllib wraps the OSError into a URLError,
+    # and that must land as ConnectError naming the URL.
+    def refuse(self, *args, **kwargs):
+        raise ConnectionRefusedError(111, "Connection refused")
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", refuse)
+    with pytest.raises(ConnectError) as excinfo:
         strata_client.UrllibSession(timeout=2).get("http://127.0.0.1:1/x")
+    assert "127.0.0.1:1/x" in str(excinfo.value)
 
 
 # --- chat helpers -------------------------------------------------------

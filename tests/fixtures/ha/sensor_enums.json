@@ -1,5 +1,5 @@
 {
- "comment": "SensorDeviceClass and SensorStateClass members recorded from Home Assistant 2026.11.0 (the manifest's minimum), the bytes at the pinned source URL digested to the sha256 below. Naming a member these enums do not have raises AttributeError while the sensor platform is imported, so every name sensor.py uses is checked against this record. There is no PERCENTAGE sensor device class: percentage sensors carry the % unit and no device class.",
+ "comment": "SensorDeviceClass and SensorStateClass members recorded from Home Assistant 2026.11.0 (the minimum hacs.json declares), the bytes at the pinned source URL digested to the sha256 below. Naming a member these enums do not have raises AttributeError while the sensor platform is imported, so every name sensor.py uses is checked against this record. There is no PERCENTAGE sensor device class: percentage sensors carry the % unit and no device class.",
  "source": "https://raw.githubusercontent.com/home-assistant/core/2026.11.0/homeassistant/components/sensor/const.py",
  "sha256": "f32a0e608e404bf85c6de7795797260231ffe8254c24d3101e5e0a29c014a8f5",
  "homeassistant": "2026.11.0",

@@ -1,0 +1,4 @@
+# What CI installs to run the suite. This harness pins the Home
+# Assistant release CI tests against (homeassistant==2026.10.4), so
+# it is the whole file; the suite itself imports neither.
+pytest-homeassistant-custom-component==0.13.375

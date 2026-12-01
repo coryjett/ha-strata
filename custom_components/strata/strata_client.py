@@ -3,13 +3,14 @@
 The testable core of the ``strata`` custom integration: ``/health``,
 ``/metrics`` and the OpenAI-compatible chat endpoint of any
 Strata server. No ``homeassistant`` imports anywhere in this file — the
-repo's suite is plain pytest with every HTTP call stubbed, and the
+repo's suite stubs every HTTP call and never imports the integration
+package, harness or not (CI runs it under the HA test harness), and the
 integration ships no third-party requirements.
 
 It lives inside the package because installing a custom integration
 copies only ``custom_components/strata/`` into Home Assistant: this is
 the one copy that ships. The repo's ``tests/strata_client.py``
-loads this file by path for the plain-pytest suite, so the
+loads this file by path, harness-free, so the
 glue imports ``from .strata_client import ...`` and the tests import
 ``strata_client`` — one file, both sides.
 

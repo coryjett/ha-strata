@@ -1,5 +1,5 @@
 {
- "comment": "Unit-of-measurement enum members and EntityCategory members recorded from Home Assistant 2026.11.0 (the manifest's minimum), the bytes at the pinned source URL digested to the sha256 below. sensor.py names its units and categories through these classes; a name homeassistant.const does not define is an AttributeError at platform import, so every one it uses is checked against this record.",
+ "comment": "Unit-of-measurement enum members and EntityCategory members recorded from Home Assistant 2026.11.0 (the minimum hacs.json declares), the bytes at the pinned source URL digested to the sha256 below. sensor.py names its units and categories through these classes; a name homeassistant.const does not define is an AttributeError at platform import, so every one it uses is checked against this record.",
  "source": "https://raw.githubusercontent.com/home-assistant/core/2026.11.0/homeassistant/const.py",
  "sha256": "d063d49145f0b0f3abf7bca7439e803c04c7f3873484a7f85cdad88cfd6abf02",
  "homeassistant": "2026.11.0",

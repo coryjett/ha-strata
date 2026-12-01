@@ -171,6 +171,12 @@ class StrataOptionsFlow(OptionsFlow):
                              default=self._custom_api_key or ""): str,
             }),
             errors=errors,
+            # hassfest keeps URLs out of the translation files, so the
+            # example base URL in the custom step's description comes
+            # from here as a placeholder instead.
+            description_placeholders={
+                "example_url": "https://llm.example.net/v1",
+            },
         )
 
     async def async_step_model(self, user_input=None):

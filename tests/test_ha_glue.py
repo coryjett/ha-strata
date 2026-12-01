@@ -1,7 +1,8 @@
 """The HA glue, checked without Home Assistant.
 
-The custom_components/strata/ package imports homeassistant and cannot
-run here, so these tests check what is checkable without it: the
+The custom_components/strata/ package imports homeassistant, and this
+suite never imports it — CI installs the harness, but these checks
+stay static — so they cover what is checkable without it: the
 manifest's keys, that every .py parses, that strings.json and
 translations/en.json parse and carry the config-flow errors and a name
 for every sensor description, that const.DOMAIN is the manifest domain,
@@ -26,16 +27,22 @@ never answers.
 import ast
 import json
 import pathlib
+import re
 
 import strata_client
 
-PACKAGE = (pathlib.Path(__file__).parents[1]
-           / "custom_components" / "strata")
+ROOT = pathlib.Path(__file__).parents[1]
+PACKAGE = ROOT / "custom_components" / "strata"
 HA_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "ha"
 
 
 def read_json(name):
     with open(PACKAGE / name, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def read_root_json(name):
+    with open(ROOT / name, encoding="utf-8") as fh:
         return json.load(fh)
 
 
@@ -60,11 +67,16 @@ def test_manifest_keys():
     assert manifest["requirements"] == []
     assert "conversation" in manifest["dependencies"]
     assert manifest["version"]
-    # The conversation platform is written against this Home Assistant
-    # release (fixtures/ha/ records its names), so the manifest says it
-    # is the minimum rather than letting an older HA load a platform
-    # whose imports do not exist there.
-    assert manifest["homeassistant"] == "2026.11.0"
+    # No `homeassistant` key: hassfest rejects it for custom
+    # integrations (test_packaging pins that). The minimum release the
+    # platforms are written against — the release fixtures/ha/ records
+    # its names from — is declared in hacs.json instead.
+    assert "homeassistant" not in manifest
+    # hassfest's manifest order: `domain`, `name`, then the rest
+    # alphabetical (json.load keeps the file's order).
+    keys = list(manifest)
+    assert keys == ["domain", "name"] + sorted(keys[2:]), (
+        f"manifest keys are not in hassfest's order: {keys}")
 
 
 def test_every_module_compiles():
@@ -91,6 +103,58 @@ def test_strings_cover_every_flow_step():
     for step in ("init", "custom", "model", "assist"):
         assert step in strings["options"]["step"], (
             f"strings.json options has no {step} step")
+
+
+def test_selector_translations_are_top_level():
+    """hassfest's config-flow schema has no `selector` under `options`
+    ("not a valid option at 'options.selector'"): selector option
+    translations are a TOP-LEVEL section, sibling of config, options
+    and entity. Inside each selector entry the labels live under the
+    plural `options` — the schema's keys are choices/options/
+    unit_of_measurement/fields, and the singular `option` is rejected
+    ("not a valid option, did you mean 'options'?"). Both files are
+    checked; test_packaging keeps them identical."""
+    for name in ("strings.json", "translations/en.json"):
+        strings = read_json(name)
+        assert "selector" not in strings["options"], (
+            f"{name}: selector translations under options are rejected "
+            "by hassfest — they belong at the top level")
+        assert "selector" in strings, (
+            f"{name} has no top-level selector section")
+        for key, labels in (("assist_endpoint", {"strata", "custom"}),
+                            ("llm_api", {"assist", "none"})):
+            entry = strings["selector"][key]
+            assert "option" not in entry, (
+                f"{name}: selector.{key} labels sit under the singular "
+                "'option'; hassfest wants the plural 'options'")
+            assert set(entry["options"]) == labels, (
+                f"{name}: top-level selector.{key}.options does not label "
+                "exactly the choices the flow offers")
+
+
+def test_custom_step_url_is_a_description_placeholder():
+    """hassfest rejects URLs in translation strings ("the string should
+    not contain URLs, please use description placeholders instead"),
+    so the example base URL in the custom step's description is a
+    placeholder the flow fills through description_placeholders.
+    test_packaging keeps the two files identical, so checking the
+    description in strings.json covers both."""
+    desc = (read_json("strings.json")["options"]["step"]["custom"]
+            ["data_description"]["custom_base_url"])
+    assert "://" not in desc, (
+        f"custom_base_url still embeds a URL: {desc!r}")
+    placeholders = set(re.findall(r"\{(\w+)\}", desc))
+    assert placeholders, (
+        "custom_base_url's example belongs in a placeholder the flow "
+        "supplies, not inline")
+    flow = (PACKAGE / "config_flow.py").read_text(encoding="utf-8")
+    assert "description_placeholders" in flow, (
+        "config_flow.py must pass description_placeholders to the custom "
+        "step's form")
+    for placeholder in placeholders:
+        assert f'"{placeholder}"' in flow, (
+            f"config_flow.py never supplies the {placeholder!r} "
+            "placeholder the description references")
 
 
 def test_const_domain_matches_manifest():
@@ -128,8 +192,8 @@ def test_options_flow_names_both_endpoint_choices():
     flow = (PACKAGE / "config_flow.py").read_text(encoding="utf-8")
     assert "ENDPOINT_CHOICES" in flow and "ENDPOINT_CUSTOM" in flow
 
-    options = read_json("strings.json")["options"]["selector"]
-    assert set(options["assist_endpoint"]["option"]) == {"strata", "custom"}
+    selector = read_json("strings.json")["selector"]
+    assert set(selector["assist_endpoint"]["options"]) == {"strata", "custom"}
 
 
 def test_conversation_round_cap_is_ten():
@@ -170,18 +234,18 @@ def attributes_of(tree, name):
             and isinstance(node.value, ast.Name) and node.value.id == name}
 
 
-def test_the_recorded_api_surface_is_the_declared_version():
+def test_the_recorded_api_surface_is_the_declared_version():  # verifier: guard-test
     """Every guard below checks the platform against a recorded Home
-    Assistant release. If a fixture is from a different one than the
-    manifest declares, the guard proves nothing, so say which release and
-    which bytes each came from — and check they agree."""
-    declared = read_json("manifest.json")["homeassistant"]
+    Assistant release. If a fixture is from a different one than
+    hacs.json declares, the guard proves nothing, so say which release
+    and which bytes each came from — and check they agree."""
+    declared = read_root_json("hacs.json")["homeassistant"]
     for name in ("conversation_exports.json", "conversation_entity.json",
                  "chat_log.json", "llm_helper.json"):
         fixture = ha_fixture(name)
         assert fixture["homeassistant"] == declared, (
-            f"{name} records HA {fixture['homeassistant']} but the "
-            f"manifest requires {declared}")
+            f"{name} records HA {fixture['homeassistant']} but "
+            f"hacs.json requires {declared}")
         assert f"/{fixture['homeassistant']}/" in fixture["source"], (
             f"{name}: {fixture['source']} is not pinned to the release "
             "it claims, so the names in it could move under this test")
@@ -625,9 +689,11 @@ def entity_descriptions(module):
 
 def test_the_core_imports_no_homeassistant():
     """The brief says it in capitals: strata_client.py has no
-    homeassistant imports. That is what lets the plain-pytest suite run
-    the file the integration actually ships; one HA import there and the
-    tool's suite is uncollectable and the core is untested."""
+    homeassistant imports. That is what lets the suite run the file the
+    integration actually ships, harness or not — CI installs the HA test
+    harness, but the loader and these checks never import the package;
+    one HA import there and a harness-free run of the core is
+    uncollectable, so the core is untested off-CI."""
     tree = ast.parse((PACKAGE / "strata_client.py").read_text(encoding="utf-8"))
     imported = []
     for node in ast.walk(tree):
@@ -824,20 +890,21 @@ def ha_attr_names(source, cls):
             and isinstance(node.value, ast.Name) and node.value.id == cls}
 
 
-def test_device_classes_and_units_exist():
+def test_device_classes_and_units_exist():  # verifier: guard-test
     """Every device class, state class, entity category and unit the
-    sensor platform names must exist in Home Assistant at the manifest's
-    minimum: naming a member the enum lacks raises AttributeError while
-    the platform is imported, HA logs an ImportError and the entry never
-    sets up — the binary-sensor fix on this repo was exactly that bug.
+    sensor platform names must exist in Home Assistant at the minimum
+    release hacs.json declares: naming a member the enum lacks raises
+    AttributeError while the platform is imported, HA logs an
+    ImportError and the entry never sets up — the binary-sensor fix on
+    this repo was exactly that bug.
     Checked against the recorded upstream surfaces (fixtures/ha/
     sensor_enums.json and const_units.json), not from memory."""
-    declared = read_json("manifest.json")["homeassistant"]
+    declared = read_root_json("hacs.json")["homeassistant"]
     enums = ha_fixture("sensor_enums.json")
     consts = ha_fixture("const_units.json")
     for fixture in (enums, consts):
         assert fixture["homeassistant"] == declared, (
-            f"records HA {fixture['homeassistant']} but the manifest "
+            f"records HA {fixture['homeassistant']} but hacs.json "
             f"requires {declared}")
         assert f"/{fixture['homeassistant']}/" in fixture["source"], (
             f"{fixture['source']} is not pinned to the release it claims, "
