@@ -61,6 +61,8 @@ def test_both_workflows_parse():
         workflow = load(name)
         assert workflow.get("name"), f"{name} has no name"
         assert workflow.get("jobs"), f"{name} declares no jobs"
+    assert load("validate.yml")["name"] == "Validate", (
+        "the brief names the validation workflow `Validate`")
 
 
 def test_validate_yml_has_the_four_triggers():
@@ -84,6 +86,8 @@ def test_hacs_step_validates_integrations_and_ignores_nothing():
     assert len(hacs) == 1, (
         f"exactly one hacs/action step is expected, found {len(hacs)}")
     step = hacs[0]
+    assert step.get("name") == "HACS validation", (
+        'the brief names the step "HACS validation"')
     assert step["uses"] == "hacs/action@main", (
         "the HACS docs pin the action to @main")
     with_ = step.get("with", {})

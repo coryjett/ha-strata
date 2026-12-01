@@ -26,6 +26,7 @@ never answers.
 import ast
 import json
 import pathlib
+import re
 
 import strata_client
 
@@ -70,6 +71,11 @@ def test_manifest_keys():
     # platforms are written against — the release fixtures/ha/ records
     # its names from — is declared in hacs.json instead.
     assert "homeassistant" not in manifest
+    # hassfest's manifest order: `domain`, `name`, then the rest
+    # alphabetical (json.load keeps the file's order).
+    keys = list(manifest)
+    assert keys == ["domain", "name"] + sorted(keys[2:]), (
+        f"manifest keys are not in hassfest's order: {keys}")
 
 
 def test_every_module_compiles():
@@ -116,6 +122,31 @@ def test_selector_translations_are_top_level():
             assert set(strings["selector"][key]["option"]) == labels, (
                 f"{name}: top-level selector.{key}.option does not label "
                 "exactly the choices the flow offers")
+
+
+def test_custom_step_url_is_a_description_placeholder():
+    """hassfest rejects URLs in translation strings ("the string should
+    not contain URLs, please use description placeholders instead"),
+    so the example base URL in the custom step's description is a
+    placeholder the flow fills through description_placeholders.
+    test_packaging keeps the two files identical, so checking the
+    description in strings.json covers both."""
+    desc = (read_json("strings.json")["options"]["step"]["custom"]
+            ["data_description"]["custom_base_url"])
+    assert "://" not in desc, (
+        f"custom_base_url still embeds a URL: {desc!r}")
+    placeholders = set(re.findall(r"\{(\w+)\}", desc))
+    assert placeholders, (
+        "custom_base_url's example belongs in a placeholder the flow "
+        "supplies, not inline")
+    flow = (PACKAGE / "config_flow.py").read_text(encoding="utf-8")
+    assert "description_placeholders" in flow, (
+        "config_flow.py must pass description_placeholders to the custom "
+        "step's form")
+    for placeholder in placeholders:
+        assert f'"{placeholder}"' in flow, (
+            f"config_flow.py never supplies the {placeholder!r} "
+            "placeholder the description references")
 
 
 def test_const_domain_matches_manifest():
