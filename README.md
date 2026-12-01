@@ -31,6 +31,7 @@ Nothing extra to install.
 - **Lifetime totals**: requests, tokens, prompt reuse and draft acceptance since Strata started
 - **Hardware**: per-GPU load, VRAM, temperature and power, PCIe, CPU, RAM and disk
 - **Assist agent**: voice and chat through Strata's OpenAI-compatible API, with Home Assistant tools, or through any other OpenAI-compatible endpoint
+- **AI Task**: describe camera snapshots and other images — `ai_task.generate_data` sends the task instructions and attachments to the same model the Assist agent uses
 - **Optional API key**: for a Strata started with one
 
 ## Install

@@ -129,6 +129,9 @@
     "binary_sensor": {
       "up": { "name": "Up" },
       "busy": { "name": "Busy" }
+    },
+    "ai_task": {
+      "strata_ai_task": { "name": "AI Task" }
     }
   }
 }

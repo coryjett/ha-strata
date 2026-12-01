@@ -13,7 +13,9 @@ has, and that the per-GPU entity plan follows the GPU list.
 They also check the conversation platform against the Home Assistant
 API it is written for (fixtures/ha/: names recorded from upstream at
 the HA version the platform targets, or captured live from the running
-one). That is not paranoia — the
+one), and the same for the AI Task platform — its names come from
+fixtures/ha/ai_task.json, pinned to the release that platform is
+written against. That is not paranoia — the
 first version of conversation.py imported a name the conversation
 package does not export and overrode a method Home Assistant never
 calls, and both faults are invisible until HA loads the platform: the
@@ -298,6 +300,217 @@ def test_no_names_home_assistant_does_not_have():
                  # the older name of ConverseError, gone from this package
                  "ConversationError"):
         assert name not in text, f"conversation.py still uses {name}"
+
+
+# --- the AI Task platform against Home Assistant's own API --------------
+
+def ai_task_tree():
+    return ast.parse((PACKAGE / "ai_task.py").read_text(encoding="utf-8"))
+
+
+def ai_task_entity_class(tree):
+    """The AITaskEntity subclass ai_task.py defines."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and any(
+                isinstance(base, ast.Name)
+                and base.id == "AITaskEntity" for base in node.bases):
+            return node
+    raise AssertionError(
+        "ai_task.py defines no AITaskEntity subclass: Home Assistant "
+        "offers an AI Task only as an ai_task entity")
+
+
+def call_kwargs(tree, func_name):
+    """The keyword names of every call to `func_name`."""
+    return {keyword.arg for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name) and node.func.id == func_name
+            for keyword in node.keywords if keyword.arg}
+
+
+def test_ai_task_names_exist():
+    """Every Home Assistant name ai_task.py imports, overrides or reads
+    off a Home Assistant class must exist in the surface recorded in
+    fixtures/ha/ai_task.json — an ImportError or AttributeError here is
+    invisible until HA loads the platform, exactly the conversation.py
+    bug above. The fixture pins tag 2026.11.3 and repeats the digests of
+    the same files at the manifest's minimum (2026.11.0, fetched and
+    byte-identical); checking the digests agree is what lets the
+    manifest minimum keep its AI Task."""
+    fixture = ha_fixture("ai_task.json")
+    assert fixture["homeassistant"] == "2026.11.3", (
+        "ai_task.json must pin the release the platform is written "
+        "against")
+    for path, source in fixture["sources"].items():
+        assert f"/{fixture['homeassistant']}/" in source["url"], (
+            f"{path}: {source['url']} is not pinned to the release it "
+            "claims, so the names in it could move under this test")
+        assert len(source["sha256"]) == 64, (
+            f"{path}: no digest of the upstream file these names came "
+            "from")
+    minimum = fixture["sources_at_manifest_minimum"]
+    assert set(minimum) <= set(fixture["sources"])
+    for path, digest in minimum.items():
+        assert digest == fixture["sources"][path]["sha256"], (
+            f"{path} differs between the pinned release and the "
+            "manifest's minimum: that minimum no longer holds for the "
+            "AI Task platform, and manifest.json must move up")
+
+    tree = ai_task_tree()
+
+    exports = set(fixture["exports"])
+    assert len(exports) >= 20, (
+        f"only {len(exports)} exported names recorded: the fixture is "
+        "trimmed or wrong, and this check would pass on anything")
+    imported = [alias.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom)
+                and node.module == "homeassistant.components.ai_task"
+                for alias in node.names]
+    assert imported, (
+        "ai_task.py imports nothing from homeassistant.components."
+        "ai_task: it cannot be an AI Task platform")
+    unknown = sorted(set(imported) - exports)
+    assert not unknown, (
+        f"homeassistant.components.ai_task exports no {unknown} at HA "
+        f"{fixture['homeassistant']}; it exports {sorted(exports)}")
+
+    # The chat log the override is handed comes from the conversation
+    # package, whose surface is recorded at the manifest minimum.
+    conversation_imports = [
+        alias.name for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "homeassistant.components.conversation"
+        for alias in node.names]
+    assert "ChatLog" in conversation_imports, (
+        "_async_generate_data(task, chat_log) is handed a conversation "
+        "ChatLog; the override must name that type")
+    conv_unknown = sorted(
+        set(conversation_imports)
+        - set(ha_fixture("conversation_exports.json")["names"]))
+    assert not conv_unknown, (
+        f"homeassistant.components.conversation exports no "
+        f"{conv_unknown} at the manifest's minimum")
+
+    # Features named off the enum must be members it has.
+    features = set(fixture["features"])
+    used_features = ha_attr_names(
+        (PACKAGE / "ai_task.py").read_text(encoding="utf-8"),
+        "AITaskEntityFeature")
+    assert used_features, (
+        "ai_task.py names no AITaskEntityFeature member: an entity "
+        "without GENERATE_DATA answers no task, and the scan finding "
+        "nothing is not the same as being clean")
+    unknown = sorted(used_features - features)
+    assert not unknown, (
+        f"AITaskEntityFeature has no {unknown} at HA "
+        f"{fixture['homeassistant']}; it has {sorted(features)}")
+
+    # The entity must override what Home Assistant actually calls.
+    entity_methods = set(fixture["entity_methods"])
+    defined = [node.name for node in ai_task_entity_class(tree).body
+               if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    assert fixture["reference"]["entity_method"] in defined, (
+        "an AI Task entity answers ai_task.generate_data by overriding "
+        "_async_generate_data(task, chat_log), the way ollama/ai_task."
+        f"py does; the interface is {sorted(entity_methods)}")
+    for name in defined:
+        if name in entity_methods or name == "__init__":
+            continue
+        assert name.startswith("_"), (
+            f"{name} is not on AITaskEntity at HA "
+            f"{fixture['homeassistant']}: Home Assistant would never "
+            f"call it — the interface is {sorted(entity_methods)}")
+
+    def have(section):
+        return set(fixture[section]["fields"]) | set(fixture[section]["methods"])
+
+    task_attrs = attributes_of(tree, "task")
+    assert task_attrs, "ai_task.py never reads the GenDataTask it is given"
+    unknown = sorted(task_attrs - have("GenDataTask"))
+    assert not unknown, (
+        f"GenDataTask has no {unknown} at HA {fixture['homeassistant']}; "
+        f"it has {sorted(have('GenDataTask'))}")
+
+    result_kwargs = call_kwargs(tree, "GenDataTaskResult")
+    assert result_kwargs, (
+        "ai_task.py never returns a GenDataTaskResult — that is the task "
+        "result the service reads back")
+    unknown = sorted(result_kwargs - have("GenDataTaskResult"))
+    assert not unknown, (
+        f"GenDataTaskResult takes no {unknown} at HA "
+        f"{fixture['homeassistant']}; it takes "
+        f"{sorted(have('GenDataTaskResult'))}")
+
+    attachment_attrs = attributes_of(tree, "attachment")
+    assert attachment_attrs, (
+        "ai_task.py never touches an attachment: an AI Task with "
+        "SUPPORT_ATTACHMENTS that ignores task.attachments answers from "
+        "the instructions alone")
+    unknown = sorted(attachment_attrs - have("Attachment"))
+    assert not unknown, (
+        f"conversation.Attachment has no {unknown} at HA "
+        f"{fixture['homeassistant']}; it has {sorted(have('Attachment'))}")
+
+    chat_log_attrs = attributes_of(tree, "chat_log")
+    assert chat_log_attrs, "ai_task.py never touches the chat log"
+    unknown = sorted(chat_log_attrs - have("ChatLog"))
+    assert not unknown, (
+        f"ChatLog has no {unknown} at HA {fixture['homeassistant']}; it "
+        f"has {sorted(have('ChatLog'))}")
+    built = [ast.unparse(node) for node in ast.walk(tree)
+             if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "ChatLog"]
+    assert not built, (
+        f"the AI Task entity constructs a ChatLog ({built}); Home "
+        "Assistant owns the task's log")
+
+    # The entity's name comes from strings.json/en.json through the
+    # translation key; a key with no entry renders as a blank name.
+    keys = {node.value.value for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name)
+            and node.targets[0].id == "_attr_translation_key"
+            and isinstance(node.value, ast.Constant)}
+    assert keys, (
+        "the entity sets no _attr_translation_key: with has_entity_name "
+        "its name would be blank in the UI")
+    strings = read_json("strings.json")
+    english = read_json("translations/en.json")
+    assert strings["entity"] == english["entity"], (
+        "strings.json and translations/en.json no longer carry identical "
+        "entity sections")
+    for name, section in (("strings.json", strings), ("en.json", english)):
+        ai_tasks = section["entity"].get("ai_task", {})
+        for key in keys:
+            assert ai_tasks.get(key, {}).get("name"), (
+                f"{name}: entity.ai_task has no name for {key}")
+
+    # The guard's own teeth: a feature Home Assistant does not have must
+    # be rejected by this very check, not pass through it.
+    assert "TELEPORT" not in features, (
+        "TELEPORT slipped into the feature list, so the guard would "
+        "pass on the very bug it exists to catch")
+    assert ha_attr_names("x = AITaskEntityFeature.TELEPORT",
+                         "AITaskEntityFeature") == {"TELEPORT"}
+
+
+def test_platforms_include_ai_task():
+    """The setup module must forward the ai_task platform, or the entity
+    never exists no matter what ai_task.py defines."""
+    tree = ast.parse((PACKAGE / "__init__.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "PLATFORMS"
+                and isinstance(node.value, ast.List)):
+            platforms = [element.value for element in node.value.elts]
+            break
+    else:
+        raise AssertionError("__init__.py has no PLATFORMS list")
+    assert "ai_task" in platforms, f"PLATFORMS is {platforms}"
+    assert "conversation" in platforms, (
+        "the Assist agent stopped being forwarded while we were at it")
 
 
 # --- the API key reaches every request --------------------------------

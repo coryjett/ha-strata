@@ -1,6 +1,10 @@
 # Entities
 
-All entities are polled from Strata's `/health` and `/metrics`.
+The sensors and binary sensors below are polled from Strata's `/health`
+and `/metrics`. The integration also adds two entities that talk to the
+model instead: the Assist conversation agent (see
+[configuration](configuration.md#using-the-assist-agent)) and the AI Task
+entity described at the end.
 
 ## Binary sensors
 
@@ -118,6 +122,15 @@ The newest request Strata's `/metrics` reports.
 | Last request duration | s | Carries `last_finish` and `last_hit_rate_pct` as attributes |
 | Last request first token | s | Time to the first engine token |
 | Last request decode | tok/s | Decode speed of that request |
+
+## AI Task
+
+One entity, **Strata AI Task** (`ai_task.strata_ai_task`). Not polled: it
+answers `ai_task.generate_data` calls — task instructions plus image
+attachments (camera snapshots, files) — with the model's reply, using the
+same endpoint, model and key as the Assist agent. See
+[configuration](configuration.md#describe-camera-snapshots-ai-task) for
+the automation example.
 
 ## Availability
 

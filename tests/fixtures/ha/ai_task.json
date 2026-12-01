@@ -1,0 +1,154 @@
+{
+  "comment": "The Home Assistant AI Task surface custom_components/strata/ai_task.py is written against, recorded from upstream home-assistant/core at tag 2026.11.3 (the release the live box runs), the way fixtures/ha/ records the conversation API. The five ai_task/chat_log files were also fetched at tag 2026.11.0 (the manifest's minimum) and are byte-identical there \u2014 sources_at_manifest_minimum repeats those digests, and test_ai_task_names_exist checks they agree, so a 2026.11.0 install cannot load a platform whose names are not in it. ollama/ai_task.py is the in-tree reference pattern: its _async_generate_data(task, chat_log) override and its HomeAssistantError for an unparseable structured reply are what this integration mirrors.",
+  "homeassistant": "2026.11.3",
+  "sources": {
+    "ai_task/__init__.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ai_task/__init__.py",
+      "sha256": "dc897347ac8b19c9f7e9fc3326ce207d126fa0b06dc6b2551855e26ef80bc47e"
+    },
+    "ai_task/entity.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ai_task/entity.py",
+      "sha256": "36df4a414e74a4db787c53d64c4f8fd04065bcedbb8e009c90c21136592cd586"
+    },
+    "ai_task/task.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ai_task/task.py",
+      "sha256": "c1317f701f8311a97e6644922ad02fcf476d555b389464872d504d27a8c879cb"
+    },
+    "ai_task/const.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ai_task/const.py",
+      "sha256": "c352a00982227ac4798db97f2e527edc405025b7907f1feb736fa7078d5a9e50"
+    },
+    "conversation/chat_log.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/conversation/chat_log.py",
+      "sha256": "c472733b9bc5c70b410ac58e3a8cdd29f26aa4980b43d4e36e9413c3cc553997"
+    },
+    "ollama/ai_task.py": {
+      "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ollama/ai_task.py",
+      "sha256": "f2735652af97ba26a317c77333d4fa85c911bd3f65a728f6869db289247531e1"
+    }
+  },
+  "sources_at_manifest_minimum": {
+    "ai_task/__init__.py": "dc897347ac8b19c9f7e9fc3326ce207d126fa0b06dc6b2551855e26ef80bc47e",
+    "ai_task/entity.py": "36df4a414e74a4db787c53d64c4f8fd04065bcedbb8e009c90c21136592cd586",
+    "ai_task/task.py": "c1317f701f8311a97e6644922ad02fcf476d555b389464872d504d27a8c879cb",
+    "ai_task/const.py": "c352a00982227ac4798db97f2e527edc405025b7907f1feb736fa7078d5a9e50",
+    "conversation/chat_log.py": "c472733b9bc5c70b410ac58e3a8cdd29f26aa4980b43d4e36e9413c3cc553997"
+  },
+  "exports": [
+    "DOMAIN",
+    "AITaskEntity",
+    "AITaskEntityFeature",
+    "AITaskService",
+    "AITaskServiceArgument",
+    "ChoiceAnswer",
+    "ChoiceQuestion",
+    "EvaluationAnswer",
+    "EvaluationQuestion",
+    "EvaluationTask",
+    "EvaluationTaskResult",
+    "GenDataTask",
+    "GenDataTaskResult",
+    "GenImageTask",
+    "GenImageTaskResult",
+    "NoulAnswer",
+    "NoulQuestion",
+    "ScoreAnswer",
+    "ScoreQuestion",
+    "async_evaluate",
+    "async_generate_data",
+    "async_generate_image",
+    "async_is_automatic_evaluation_enabled"
+  ],
+  "entity_class": "AITaskEntity",
+  "entity_bases": [
+    "RestoreEntity"
+  ],
+  "entity_methods": [
+    "state",
+    "supported_features",
+    "async_internal_added_to_hass",
+    "_async_get_ai_task_chat_log",
+    "internal_async_generate_data",
+    "_async_generate_data",
+    "internal_async_generate_image",
+    "_async_generate_image",
+    "internal_async_evaluate",
+    "_async_evaluate"
+  ],
+  "entity_attrs": [
+    "_attr_should_poll",
+    "_attr_supported_features"
+  ],
+  "features": [
+    "GENERATE_DATA",
+    "SUPPORT_ATTACHMENTS",
+    "GENERATE_IMAGE",
+    "EVALUATE"
+  ],
+  "GenDataTask": {
+    "fields": [
+      "name",
+      "instructions",
+      "structure",
+      "attachments",
+      "llm_api"
+    ],
+    "methods": [
+      "__str__"
+    ]
+  },
+  "GenDataTaskResult": {
+    "fields": [
+      "conversation_id",
+      "data"
+    ],
+    "methods": [
+      "as_dict"
+    ]
+  },
+  "Attachment": {
+    "fields": [
+      "media_content_id",
+      "mime_type",
+      "path"
+    ],
+    "methods": [
+      "as_dict"
+    ]
+  },
+  "ChatLog": {
+    "fields": [
+      "hass",
+      "conversation_id",
+      "content",
+      "extra_system_prompt",
+      "llm_api",
+      "_llm_api_key",
+      "delta_listener",
+      "created",
+      "turn_active",
+      "turn_start"
+    ],
+    "methods": [
+      "as_dict",
+      "continue_conversation",
+      "unresponded_tool_results",
+      "async_add_user_content",
+      "async_add_error",
+      "async_add_assistant_content_without_tools",
+      "async_add_assistant_content",
+      "async_add_delta_content_stream",
+      "_async_expand_prompt_template",
+      "async_update_llm_data",
+      "async_provide_llm_data",
+      "async_trace_turn",
+      "async_trace"
+    ]
+  },
+  "reference": {
+    "url": "https://raw.githubusercontent.com/home-assistant/core/2026.11.3/homeassistant/components/ollama/ai_task.py",
+    "sha256": "f2735652af97ba26a317c77333d4fa85c911bd3f65a728f6869db289247531e1",
+    "entity_method": "_async_generate_data",
+    "structured_reply_error": "HomeAssistantError"
+  }
+}
