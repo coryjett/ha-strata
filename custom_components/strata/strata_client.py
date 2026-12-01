@@ -30,12 +30,16 @@ these functions through an executor job.
 Errors
 ------
 ``ConnectError`` for a network failure, a non-200 answer or a non-JSON
-body; ``AuthError`` for 401/403 (a Strata with an API key set). An API
-key travels only in an ``Authorization`` header: it is never part of a
-URL and never interpolated into an exception message, so it cannot leak
-through ``str(err)`` or ``repr(err)`` into a log line.
+body; ``AuthError`` for 401/403 (a Strata with an API key set);
+``AttachmentError`` for an AI Task attachment that is not an image or
+is over ``MAX_IMAGE_BYTES``; ``ReplyError`` when a structured AI Task
+got a reply that is not JSON. An API key travels only in an
+``Authorization`` header: it is never part of a URL and never
+interpolated into an exception message, so it cannot leak through
+``str(err)`` or ``repr(err)`` into a log line.
 """
 
+import base64
 import json
 import urllib.error
 import urllib.request
@@ -54,6 +58,14 @@ class ConnectError(StrataError):
 
 class AuthError(StrataError):
     """HTTP 401/403: the server wants an API key this request did not carry."""
+
+
+class AttachmentError(StrataError):
+    """An attachment a chat request cannot carry: not an image, or too big."""
+
+
+class ReplyError(StrataError):
+    """The reply was not the JSON a structured task asked the model for."""
 
 
 class Response:
@@ -522,3 +534,69 @@ def parse_stream(lines):
             calls.append(ToolCall(id=slot["id"], name=slot["name"] or None,
                                   arguments=arguments, raw_arguments=raw))
         yield ("tool_calls", calls)
+
+
+# --- one AI Task round: instructions + image attachments ----------------
+#
+# Strata's /v1/chat/completions takes images as OpenAI content parts: a
+# user message whose content is a list of {"type": "text", ...} and
+# {"type": "image_url", "image_url": {"url": "data:<mime>;base64,..."}}
+# parts (the live /metrics capture reports engine.images: true for a
+# model that accepts them). This is what Home Assistant's AI Task
+# platform sends to describe, say, a camera snapshot.
+
+
+MAX_IMAGE_BYTES = 5 * 1024 * 1024
+
+
+def image_data_url(mime_type, data):
+    """One image as an OpenAI image_url data URL.
+
+    A MIME type that is not image/*, or bytes over MAX_IMAGE_BYTES, is
+    rejected here — before the payload is ever built — with a message
+    naming the reason and (for size) the limit.
+    """
+    if not mime_type or not mime_type.startswith("image/"):
+        raise AttachmentError(
+            f"attachment type {mime_type!r} is not an image")
+    if len(data) > MAX_IMAGE_BYTES:
+        raise AttachmentError(
+            f"image attachment is {len(data)} bytes, over the "
+            f"{MAX_IMAGE_BYTES // (1024 * 1024)} MB limit")
+    return (f"data:{mime_type};base64,"
+            + base64.b64encode(data).decode("ascii"))
+
+
+def build_image_request(model, instructions, images, structure=None,
+                        max_tokens=None):
+    """The /v1/chat/completions payload for one AI Task.
+
+    One user message: the task's instructions as a text part — with a
+    JSON-schema instruction appended when the task asks for a
+    structure — and every image as an image_url part. ``images`` is a
+    sequence of (mime_type, data) pairs; this core never opens files,
+    the Home Assistant glue reads them in an executor job. An AI Task
+    is one round with no tools and no streaming, so ``stream`` is off.
+    """
+    text = instructions
+    if structure is not None:
+        text = (f"{instructions}\n\n"
+                "Respond with a single JSON object matching this JSON "
+                "schema, and nothing else:\n"
+                + json.dumps(structure))
+    content = [{"type": "text", "text": text}]
+    for mime_type, data in images:
+        content.append({"type": "image_url",
+                        "image_url": {"url": image_data_url(mime_type, data)}})
+    return build_request(model, [{"role": "user", "content": content}],
+                         max_tokens=max_tokens, stream=False)
+
+
+def parse_json_reply(text):
+    """The JSON object a structured task asked for; a reply that is not
+    JSON raises ReplyError, which the glue maps onto the Home Assistant
+    error for a bad structured response."""
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError) as err:
+        raise ReplyError(f"the reply is not JSON: {err}") from err

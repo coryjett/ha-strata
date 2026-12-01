@@ -38,3 +38,33 @@ device name `Strata`; if your entry's device has another name, adjust the `strat
 The integration never replaces Home Assistant's default agent. To use it, open
 **Settings → Voice assistants**, pick or create an assistant, and choose the
 `conversation.strata…` entity as its conversation agent.
+
+## Describe camera snapshots (AI Task)
+
+The integration also adds one AI Task entity, `ai_task.strata_ai_task`
+(shown as **Strata AI Task**). It takes the task's instructions *and* its
+image attachments — a camera snapshot, a file — and sends them to the same
+endpoint, model, key and max tokens the Assist agent uses. It appears under
+**Settings → System → AI → AI Task**, where you can set it as the default
+task agent, and you can call it from any automation:
+
+```yaml
+action: ai_task.generate_data
+data:
+  task_name: back door
+  instructions: Describe what is happening in one short sentence.
+  entity_id: ai_task.strata_ai_task
+  attachments:
+    media_content_id: media-source://camera/camera.back_door_live_view
+    media_content_type: image/jpeg
+response_variable: result
+```
+
+`result["data"]` is the model's reply. A task that asks for a structure
+(a `structure:` of name/value fields) gets the parsed JSON there instead.
+Only images are accepted, up to 5 MB each; anything else is rejected with
+an error naming the reason.
+
+The model must accept images: Strata's `/metrics` says whether the loaded
+model does, in `response.engine.images`. A text-only model answers the
+task, but not from the picture.

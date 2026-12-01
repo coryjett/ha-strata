@@ -1,10 +1,10 @@
-"""The strata integration: server sensors plus an Assist agent.
+"""The strata integration: server sensors, an Assist agent, an AI Task.
 
 Thin glue. One DataUpdateCoordinator per config entry polls
-``/health`` + ``/metrics``; sensor, binary_sensor and conversation
-platforms read it or the entry's options. Reloading the entry on an
-options change is what makes a new polling interval or endpoint take
-effect.
+``/health`` + ``/metrics``; sensor, binary_sensor, conversation and
+ai_task platforms read it or the entry's options. Reloading the entry
+on an options change is what makes a new polling interval or endpoint
+take effect.
 """
 
 import logging
@@ -15,13 +15,13 @@ from homeassistant.core import HomeAssistant
 from .const import DOMAIN
 from .coordinator import StrataCoordinator
 
-PLATFORMS = ["binary_sensor", "conversation", "sensor"]
+PLATFORMS = ["ai_task", "binary_sensor", "conversation", "sensor"]
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """One coordinator per Strata server, then the three platforms."""
+    """One coordinator per Strata server, then the four platforms."""
     coordinator = StrataCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
 

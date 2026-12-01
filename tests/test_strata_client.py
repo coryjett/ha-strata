@@ -8,6 +8,7 @@ and /metrics answers; fixtures/live/metrics.json is the verbatim
 capture they were trimmed from.
 """
 
+import base64
 import json
 import pathlib
 from datetime import datetime, timezone
@@ -16,12 +17,17 @@ import pytest
 
 import strata_client
 from strata_client import (
+    AttachmentError,
     AuthError,
     ConnectError,
+    MAX_IMAGE_BYTES,
+    ReplyError,
+    build_image_request,
     build_request,
     get_health,
     get_metrics,
     list_models,
+    parse_json_reply,
     parse_response,
     parse_stream,
     post_chat,
@@ -617,3 +623,85 @@ def test_get_health_without_a_key_sends_no_header():
     session = FakeSession(response=FakeResponse(200, '{"ok": true}'))
     assert get_health("http://box:8080", session) == {"ok": True}
     assert session.calls[0][2] == {}
+
+
+# --- AI Task: instructions plus image attachments, one round -----------
+
+# Just enough bytes to look like a JPEG; the core never decodes the
+# image, it only base64s it into a data URL.
+JPEG = b"\xff\xd8\xff\xe0" + b"snapshot bytes"
+
+
+def test_build_request_with_image():
+    request = build_image_request(
+        "vision-model",
+        "Describe what is happening in one short sentence.",
+        [("image/jpeg", JPEG)],
+        max_tokens=64,
+    )
+    assert request["model"] == "vision-model"
+    assert request["stream"] is False
+    assert request["max_tokens"] == 64
+    message = request["messages"][0]
+    assert message["role"] == "user"
+    parts = message["content"]
+    assert parts[0] == {
+        "type": "text",
+        "text": "Describe what is happening in one short sentence.",
+    }
+    assert parts[1]["type"] == "image_url"
+    assert parts[1]["image_url"]["url"] == (
+        "data:image/jpeg;base64," + base64.b64encode(JPEG).decode("ascii"))
+
+
+def test_build_request_rejects_non_image():
+    with pytest.raises(AttachmentError) as caught:
+        build_image_request("m", "read this", [("application/pdf", b"%PDF-1.4")])
+    assert "not an image" in str(caught.value)
+
+
+def test_build_request_rejects_oversize_image():
+    with pytest.raises(AttachmentError) as caught:
+        build_image_request("m", "x",
+                            [("image/png", b"x" * (MAX_IMAGE_BYTES + 1))])
+    # The message says what the limit was, not just that it was passed.
+    assert "5 MB" in str(caught.value)
+
+
+def test_build_request_with_structure_asks_for_json():
+    request = build_image_request("m", "How many people are there?", [],
+                                  structure={"type": "object",
+                                             "properties": {"people": {}}})
+    text = request["messages"][0]["content"][0]["text"]
+    assert text.startswith("How many people are there?")
+    assert "JSON" in text
+    assert '"type": "object"' in text
+
+
+def test_structured_reply_parses():
+    assert parse_json_reply('{"people": 2}') == {"people": 2}
+
+
+def test_structured_reply_bad_json_raises():
+    for reply in ("There are two people.", None):
+        with pytest.raises(ReplyError):
+            parse_json_reply(reply)
+
+
+def test_ai_task_key_never_in_errors():
+    """The AI Task round posts through the same post_chat as Assist, so
+    the key rule holds for it too: an auth failure or an unreachable
+    endpoint is reported without the key, even when the server echoes
+    it back in the body."""
+    request = build_image_request("m", "what is on the snapshot?",
+                                  [("image/jpeg", JPEG)])
+    for session, exc_type in (
+        (FakeSession(response=FakeResponse(401, SECRET)), AuthError),
+        (FakeSession(response=FakeResponse(403, SECRET)), AuthError),
+        (FakeSession(error=ConnectionError("connection refused")),
+         ConnectError),
+    ):
+        with pytest.raises(exc_type) as caught:
+            post_chat("http://box:8080", request, session, api_key=SECRET)
+        assert SECRET not in str(caught.value)
+        assert SECRET not in repr(caught.value)

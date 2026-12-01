@@ -156,6 +156,35 @@ def _messages(chat_log):
     return messages
 
 
+def chat_settings(entry: ConfigEntry) -> dict:
+    """Resolve one entry's data + options into a chat settings dict.
+
+    ``llm_api`` is the Home Assistant LLM API to offer the model —
+    ``assist``, or None when the options say the model gets no tools.
+    The AI Task platform (ai_task.py) calls this too, which is what
+    keeps both platforms on the same endpoint, key, model and max
+    tokens. An options change reloads the entry, so reading it here is
+    enough.
+    """
+    data, options = entry.data, entry.options
+    if options.get(CONF_ASSIST_ENDPOINT) == ENDPOINT_CUSTOM:
+        base = options.get(CONF_CUSTOM_BASE_URL) or data[CONF_URL]
+        key = options.get(CONF_CUSTOM_API_KEY) or None
+    else:
+        base = data[CONF_URL]
+        key = data.get(CONF_API_KEY) or None
+    llm_api = options.get(CONF_LLM_API, LLM_API_ASSIST)
+    return {
+        "base": base,
+        "key": key,
+        "model": options.get(CONF_MODEL),
+        "prompt": options.get(CONF_PROMPT) or "",
+        "llm_api": None if llm_api == LLM_API_NONE else LLM_API_ASSIST,
+        "max_tokens": options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
+        "temperature": options.get(CONF_TEMPERATURE, DEFAULT_TEMPERATURE),
+    }
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
@@ -193,31 +222,6 @@ class StrataConversationEntity(ConversationEntity):
         if entry.options.get(CONF_LLM_API, LLM_API_ASSIST) != LLM_API_NONE:
             self._attr_supported_features = ConversationEntityFeature.CONTROL
 
-    def _settings(self) -> dict:
-        """Resolve entry data + options into one chat settings dict.
-
-        ``llm_api`` is the Home Assistant LLM API to offer the model —
-        ``assist``, or None when the options say the model gets no tools.
-        """
-        data, options = self._entry.data, self._entry.options
-        if options.get(CONF_ASSIST_ENDPOINT) == ENDPOINT_CUSTOM:
-            base = options.get(CONF_CUSTOM_BASE_URL) or data[CONF_URL]
-            key = options.get(CONF_CUSTOM_API_KEY) or None
-        else:
-            base = data[CONF_URL]
-            key = data.get(CONF_API_KEY) or None
-        llm_api = options.get(CONF_LLM_API, LLM_API_ASSIST)
-        return {
-            "base": base,
-            "key": key,
-            "model": options.get(CONF_MODEL),
-            "prompt": options.get(CONF_PROMPT) or "",
-            "llm_api": None if llm_api == LLM_API_NONE else LLM_API_ASSIST,
-            "max_tokens": options.get(CONF_MAX_TOKENS, DEFAULT_MAX_TOKENS),
-            "temperature": options.get(CONF_TEMPERATURE,
-                                       DEFAULT_TEMPERATURE),
-        }
-
     @property
     @override
     def supported_languages(self) -> list[str] | Literal["*"]:
@@ -241,7 +245,7 @@ class StrataConversationEntity(ConversationEntity):
         is re-read every round, which is how the model sees the tool
         results Home Assistant produced.
         """
-        settings = self._settings()
+        settings = chat_settings(self._entry)
         if not settings["model"]:
             raise HomeAssistantError(
                 "Strata: choose the model in the integration's settings "
