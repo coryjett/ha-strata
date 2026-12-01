@@ -1,5 +1,5 @@
 """Constants shared by the strata integration's config flow, coordinator
-and platforms (#903)."""
+and platforms."""
 
 DOMAIN = "strata"
 

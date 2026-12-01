@@ -1,4 +1,4 @@
-"""The strata Assist conversation agent (#903).
+"""The strata Assist conversation agent.
 
 One Assist turn, as Home Assistant 2026.11 defines it: the pipeline
 hands the entity a ``ChatLog`` — the system prompt, the conversation so

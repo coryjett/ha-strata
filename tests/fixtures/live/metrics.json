@@ -3,7 +3,7 @@
  "capture": "strata_metrics",
  "request": {
   "method": "GET",
-  "url": "http://192.168.0.219:8080/metrics",
+  "url": "http://strata.local:8080/metrics",
   "params": {}
  },
  "status": 200,
@@ -49,7 +49,7 @@
   "live": {
    "state": "generating",
    "queued": 3,
-   "phase": "writing a tool call: mcp__labtools-coder__ask_researcher",
+   "phase": "writing a tool call: get_current_time",
    "prompt_tokens": 48433,
    "prompt_read": null,
    "prompt_total": null,

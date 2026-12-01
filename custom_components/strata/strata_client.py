@@ -1,15 +1,15 @@
 """Strata's HTTP face, without Home Assistant.
 
-The testable core of the ``strata`` custom integration (issue #903):
-``/health``, ``/metrics`` and the OpenAI-compatible chat endpoint of any
+The testable core of the ``strata`` custom integration: ``/health``,
+``/metrics`` and the OpenAI-compatible chat endpoint of any
 Strata server. No ``homeassistant`` imports anywhere in this file — the
-tool's suite is plain pytest with every HTTP call stubbed, and the tool
-ships no third-party requirements.
+repo's suite is plain pytest with every HTTP call stubbed, and the
+integration ships no third-party requirements.
 
 It lives inside the package because installing a custom integration
 copies only ``custom_components/strata/`` into Home Assistant: this is
-the one copy that ships. The repo's top-level ``strata_client.py``
-(../../..) loads this file by path for the plain-pytest suite, so the
+the one copy that ships. The repo's ``tests/strata_client.py``
+loads this file by path for the plain-pytest suite, so the
 glue imports ``from .strata_client import ...`` and the tests import
 ``strata_client`` — one file, both sides.
 
@@ -210,8 +210,9 @@ def summarize(health, metrics):
 
 # --- the OpenAI-compatible chat endpoint -------------------------------
 #
-# Same design as #901's agw_client: build the request, send it, parse
-# either answer shape. The endpoint base may be Strata's own <base>/v1
+# Same design as the gateway client this was modelled on: build the
+# request, send it, parse either answer shape.
+# The endpoint base may be Strata's own <base>/v1
 # or any OpenAI-compatible URL — e.g. a gateway's https front for the
 # same server. The key only ever enters an Authorization header.
 

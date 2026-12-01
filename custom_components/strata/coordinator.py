@@ -1,4 +1,4 @@
-"""The strata integration's DataUpdateCoordinator (#903).
+"""The strata integration's DataUpdateCoordinator.
 
 One poll is both bodies — ``/health`` and ``/metrics`` — reduced to one
 flat dict by ``strata_client.summarize``. A failed poll raises
