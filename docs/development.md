@@ -10,6 +10,7 @@ tests/                      the pytest suite, all HTTP stubbed
   test_*.py                 tests, including test_packaging.py (the HACS / Marketplace checks)
   fixtures/                 recorded /health and /metrics answers
     ha/                     recorded Home Assistant conversation API, with source URL and sha256
+examples/dashboard.yaml     the paste-in example dashboard, core cards only
 conftest.py                 puts tests/ on sys.path, so `pytest` from the repo root finds the loader
 hacs.json                   HACS / Home Assistant Marketplace entry: name and minimum Home Assistant
 ```
