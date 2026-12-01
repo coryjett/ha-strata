@@ -1,23 +1,26 @@
 """The CI itself: .github/workflows/validate.yml and tests.yml.
 
 GitHub Actions does not run here, so these checks are the only guard
-the pipelines have: both files must parse as YAML and carry the
-pieces the pipelines are made of — HACS validation and hassfest on
-every push and pull request plus nightly (the catalog and the actions
-move under commits that did not touch this repo), the suite on
-Python 3.14 with the harness pinned in requirements_test.txt, and the
-root pytest.ini that puts the harness's async fixtures in
-pytest-asyncio's auto mode.
+the pipelines have: both files must parse and carry the pieces the
+pipelines are made of — HACS validation and hassfest on every push
+and pull request plus nightly (the catalog and the actions move under
+commits that did not touch this repo), the suite on Python 3.14 with
+the harness pinned in requirements_test.txt, and the root pytest.ini
+that puts the harness's async fixtures in pytest-asyncio's auto mode.
 
-One YAML gotcha matters to every check here: YAML 1.1 reads the bare
-`on:` key as the boolean True, while GitHub reads it as the string.
-triggers() accepts either spelling.
+PyYAML is not an option: the dev install docs/development.md
+documents is plain pytest — no Home Assistant, and no PyYAML, which
+only the CI harness drags in — and a module-level `import yaml`
+stopped the whole suite at collection in a venv without it. The
+workflows are read by parse_yaml() below instead, a block-YAML reader
+for exactly the subset they use: comments, nested block mappings,
+block sequences, empty values (`push:`), the flow mapping `{}`, and
+quoted or bare scalars. test_the_parser_reads_the_workflow_subset
+keeps that reader honest.
 """
 
 import configparser
 import pathlib
-
-import yaml
 
 ROOT = pathlib.Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -27,21 +30,146 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 HARNESS_PIN = "pytest-homeassistant-custom-component==0.13.375"
 
 
+# ---------------------------------------------------------------------------
+# parse_yaml(): the block-YAML reader the checks below run on.
+#
+# Scope is the subset the two workflow files use — anything else in
+# these files raises rather than guesses, so a construct the reader
+# mis-handles fails a check loudly instead of parsing into nonsense.
+# `on:` stays the string GitHub reads it as (PyYAML's YAML 1.1 habit
+# of turning it into True is gone with PyYAML).
+
+def _strip_comment(line):
+    """Drop a `# ...` comment; a `#` inside quotes or mid-word is text."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == "#" and (i == 0 or line[i - 1] in " \t"):
+            return line[:i].rstrip()
+    return line
+
+
+def _yaml_lines(text):
+    """(indent, content) for every content line, comments and blanks out."""
+    lines = []
+    for raw in text.splitlines():
+        content = _strip_comment(raw.lstrip())
+        if content:
+            lines.append((len(raw) - len(raw.lstrip()), content))
+    return lines
+
+
+def _split_entry(content):
+    """`key: value` -> (key, value); `key:` -> (key, None); else None."""
+    quote = None
+    for i, ch in enumerate(content):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif ch == ":":
+            if i + 1 == len(content):
+                return content[:i].strip(), None
+            if content[i + 1] in " \t":
+                rest = content[i + 2:].strip()
+                return content[:i].strip(), rest or None
+    return None
+
+
+def _scalar(text):
+    if text == "{}":  # the flow empty mapping, e.g. `permissions: {}`
+        return {}
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        return text[1:-1]
+    return text
+
+
+def _is_item(content):
+    """A block-sequence line: `-` alone or `- ...`."""
+    return content == "-" or content.startswith("- ")
+
+
+def _parse_block(lines, pos, indent):
+    if _is_item(lines[pos][1]):
+        return _parse_seq(lines, pos, indent)
+    return _parse_map(lines, pos, indent)
+
+
+def _parse_map(lines, pos, indent):
+    mapping = {}
+    while pos < len(lines):
+        ind, content = lines[pos]
+        if ind < indent or _is_item(content):
+            break
+        if ind > indent:
+            raise AssertionError(f"unexpected indent at {content!r}")
+        entry = _split_entry(content)
+        if entry is None:
+            raise AssertionError(f"not a `key: value` line: {content!r}")
+        key, value = entry
+        pos += 1
+        if value is not None:
+            mapping[key] = _scalar(value)
+        elif pos < len(lines) and lines[pos][0] > indent:
+            mapping[key], pos = _parse_block(lines, pos, lines[pos][0])
+        else:
+            mapping[key] = None
+    return mapping, pos
+
+
+def _parse_seq(lines, pos, indent):
+    seq = []
+    while (pos < len(lines) and lines[pos][0] == indent
+           and _is_item(lines[pos][1])):
+        rest = lines[pos][1][1:]
+        text = rest.lstrip()
+        pos += 1
+        if not text:
+            if pos < len(lines) and lines[pos][0] > indent:
+                value, pos = _parse_block(lines, pos, lines[pos][0])
+            else:
+                value = None
+        elif _split_entry(text) is None and not _is_item(text):
+            value = _scalar(text)
+        else:
+            # `- key: value` opens a mapping at the column after the
+            # dash; the item's later lines align with that column.
+            col = indent + 1 + (len(rest) - len(text))
+            lines.insert(pos, (col, text))
+            value, pos = _parse_block(lines, pos, col)
+        seq.append(value)
+    return seq, pos
+
+
+def parse_yaml(text):
+    lines = _yaml_lines(text)
+    if not lines:
+        raise AssertionError("the document has no content")
+    if lines[0][0] != 0:
+        raise AssertionError("the first content line is indented")
+    value, pos = _parse_block(lines, 0, 0)
+    if pos != len(lines):
+        raise AssertionError(f"{lines[pos][1]!r} sits outside any block")
+    return value
+
+
 def load(name):
     path = WORKFLOWS / name
     assert path.is_file(), f"{path.relative_to(ROOT)} is missing"
-    with open(path, encoding="utf-8") as fh:
-        workflow = yaml.safe_load(fh)
+    workflow = parse_yaml(path.read_text(encoding="utf-8"))
     assert isinstance(workflow, dict), f"{name} is not a YAML mapping"
     return workflow
 
 
 def triggers(workflow):
-    """The `on:` section, under either YAML spelling of the key."""
-    for key in ("on", True):
-        if key in workflow:
-            return workflow[key]
-    raise AssertionError("the workflow has no `on:` section")
+    """The `on:` section."""
+    assert "on" in workflow, "the workflow has no `on:` section"
+    return workflow["on"]
 
 
 def steps(workflow, job_name):
@@ -54,6 +182,39 @@ def run_lines(workflow):
     return [str(step.get("run", ""))
             for job in workflow["jobs"].values()
             for step in job["steps"]]
+
+
+def test_the_parser_reads_the_workflow_subset():
+    """parse_yaml() is the only YAML the suite has, so the checks below
+    are only as good as it is: this sample exercises every construct
+    the two workflow files use — comments, empty values, `{}`, a
+    sequence of mappings opened inline, quoted and bare scalars."""
+    sample = '''
+# leading comment
+name: Sample
+on:   # trailing comment
+  push:
+  schedule:
+    - cron: "0 0 * * *"
+permissions: {}
+jobs:
+  build:
+    steps:
+      - uses: "actions/setup-python@v5"
+        with:
+          python-version: "3.14"
+      - run: pytest -q
+'''
+    assert parse_yaml(sample) == {
+        "name": "Sample",
+        "on": {"push": None, "schedule": [{"cron": "0 0 * * *"}]},
+        "permissions": {},
+        "jobs": {"build": {"steps": [
+            {"uses": "actions/setup-python@v5",
+             "with": {"python-version": "3.14"}},
+            {"run": "pytest -q"},
+        ]}},
+    }
 
 
 def test_both_workflows_parse():
