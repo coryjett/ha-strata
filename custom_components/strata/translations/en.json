@@ -66,13 +66,13 @@
   },
   "selector": {
     "assist_endpoint": {
-      "option": {
+      "options": {
         "strata": "This Strata server (/v1)",
         "custom": "Custom OpenAI-compatible endpoint"
       }
     },
     "llm_api": {
-      "option": {
+      "options": {
         "assist": "Home Assistant tools (assist)",
         "none": "No tools"
       }

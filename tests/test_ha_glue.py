@@ -108,8 +108,11 @@ def test_selector_translations_are_top_level():
     """hassfest's config-flow schema has no `selector` under `options`
     ("not a valid option at 'options.selector'"): selector option
     translations are a TOP-LEVEL section, sibling of config, options
-    and entity. Both files are checked; test_packaging keeps them
-    identical."""
+    and entity. Inside each selector entry the labels live under the
+    plural `options` — the schema's keys are choices/options/
+    unit_of_measurement/fields, and the singular `option` is rejected
+    ("not a valid option, did you mean 'options'?"). Both files are
+    checked; test_packaging keeps them identical."""
     for name in ("strings.json", "translations/en.json"):
         strings = read_json(name)
         assert "selector" not in strings["options"], (
@@ -119,8 +122,12 @@ def test_selector_translations_are_top_level():
             f"{name} has no top-level selector section")
         for key, labels in (("assist_endpoint", {"strata", "custom"}),
                             ("llm_api", {"assist", "none"})):
-            assert set(strings["selector"][key]["option"]) == labels, (
-                f"{name}: top-level selector.{key}.option does not label "
+            entry = strings["selector"][key]
+            assert "option" not in entry, (
+                f"{name}: selector.{key} labels sit under the singular "
+                "'option'; hassfest wants the plural 'options'")
+            assert set(entry["options"]) == labels, (
+                f"{name}: top-level selector.{key}.options does not label "
                 "exactly the choices the flow offers")
 
 
@@ -185,7 +192,7 @@ def test_options_flow_names_both_endpoint_choices():
     assert "ENDPOINT_CHOICES" in flow and "ENDPOINT_CUSTOM" in flow
 
     selector = read_json("strings.json")["selector"]
-    assert set(selector["assist_endpoint"]["option"]) == {"strata", "custom"}
+    assert set(selector["assist_endpoint"]["options"]) == {"strata", "custom"}
 
 
 def test_conversation_round_cap_is_ten():
