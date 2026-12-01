@@ -3,10 +3,12 @@
 The custom_components/strata/ package imports homeassistant and cannot
 run here, so these tests check what is checkable without it: the
 manifest's keys, that every .py parses, that strings.json and
-translations/en.json parse and carry the config-flow errors, that
-const.DOMAIN is the manifest domain, that the options flow names both
-Assist endpoint choices, and that every BinarySensorDeviceClass member
-the platforms name is one Home Assistant has.
+translations/en.json parse and carry the config-flow errors and a name
+for every sensor description, that const.DOMAIN is the manifest domain,
+that the options flow names both Assist endpoint choices, that every
+BinarySensorDeviceClass, SensorDeviceClass, SensorStateClass,
+EntityCategory and unit name the platforms use is one Home Assistant
+has, and that the per-GPU entity plan follows the GPU list.
 
 They also check the conversation platform against the Home Assistant
 API it is written for (fixtures/ha/: names recorded from upstream at
@@ -22,6 +24,8 @@ never answers.
 import ast
 import json
 import pathlib
+
+import strata_client
 
 PACKAGE = (pathlib.Path(__file__).parents[1]
            / "custom_components" / "strata")
@@ -347,8 +351,11 @@ def summarize_keys():
 
 
 def entity_descriptions(module):
-    """{key: unit} for every *EntityDescription in one platform file,
-    with unit names resolved through that module's own constants."""
+    """{key: unit} for every static *EntityDescription in one platform
+    file: module string constants resolved to their value, imported HA
+    names and enum attributes kept as their source text (the recorded
+    HA surface checks those), f-string keys skipped — the per-GPU
+    descriptions are built at setup and checked by their own test."""
     tree = ast.parse((PACKAGE / module).read_text(encoding="utf-8"))
     scalars = {}
     for node in tree.body:
@@ -356,6 +363,12 @@ def entity_descriptions(module):
                 and isinstance(node.targets[0], ast.Name)
                 and isinstance(node.value, ast.Constant)):
             scalars[node.targets[0].id] = node.value.value
+    imported = set()
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.ImportFrom) and node.module
+                and node.module.startswith("homeassistant")):
+            imported |= {alias.asname or alias.name
+                         for alias in node.names}
 
     found = {}
     for node in ast.walk(tree):
@@ -364,17 +377,31 @@ def entity_descriptions(module):
                 and node.func.id.endswith("EntityDescription")):
             continue
         kwargs = {keyword.arg: keyword.value for keyword in node.keywords}
-        assert "key" in kwargs and isinstance(kwargs["key"], ast.Constant), (
+        assert "key" in kwargs, f"{module}: a description has no key="
+        key = kwargs["key"]
+        if isinstance(key, ast.JoinedStr):
+            # The per-GPU descriptions are built at setup from the GPU
+            # list, so they have no literal key to check here;
+            # test_per_gpu_sensors_follow_the_gpu_list covers them.
+            continue
+        assert isinstance(key, ast.Constant), (
             f"{module}: a description has no literal key= — the entity's "
             "value lookup cannot be checked")
-        key = kwargs["key"].value
+        key = key.value
         assert key not in found, f"{module}: two descriptions for {key}"
 
         unit = kwargs.get("native_unit_of_measurement")
         if isinstance(unit, ast.Name):
-            assert unit.id in scalars, (
-                f"{module}: {unit.id} is not a constant of this module")
-            found[key] = scalars[unit.id]
+            assert unit.id in scalars or unit.id in imported, (
+                f"{module}: {unit.id} is neither a constant of this "
+                "module nor imported from Home Assistant")
+            found[key] = scalars.get(unit.id, unit.id)
+        elif isinstance(unit, ast.Attribute):
+            # A unit named through an HA enum class, e.g.
+            # UnitOfInformation.GIBIBYTES — the class and member are
+            # checked against the recorded surface by
+            # test_device_classes_and_units_exist.
+            found[key] = ast.unparse(unit)
         elif isinstance(unit, ast.Constant):
             found[key] = unit.value
         else:
@@ -403,21 +430,43 @@ def test_the_core_imports_no_homeassistant():
         "Home Assistant")
 
 
+def attribute_only_keys():
+    """The keys of sensor.py's ATTRIBUTE_KEYS literal: summarize()
+    values shown as attributes of another sensor instead of entities."""
+    tree = ast.parse((PACKAGE / "sensor.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "ATTRIBUTE_KEYS"
+                and isinstance(node.value, ast.Dict)):
+            return {element.value for element in node.value.keys}
+    raise AssertionError("sensor.py defines no ATTRIBUTE_KEYS dict")
+
+
 def test_every_summarize_key_is_exactly_one_entity():
-    """The brief: binary sensors `up` and `busy`, sensors the rest. The
-    key set summarize() returns and the descriptions built from it live
-    in three files that drift apart silently — a key with no entity is a
-    value polled and never shown, an entity with no key is a permanent
-    unknown."""
+    """The brief: binary sensors `up` and `busy`, a sensor for every
+    other polled key — except the values shown as attributes of a
+    sensor (ATTRIBUTE_KEYS) and the `gpus` list, which becomes one
+    entity set per GPU. The key set summarize() returns and the
+    descriptions built from it live in three files that drift apart
+    silently — a key with no entity and no attribute is a value polled
+    and never shown, an entity with no key is a permanent unknown."""
     keys = summarize_keys()
-    assert len(keys) >= 15, (
-        f"summarize() returns only {len(keys)} keys: the brief lists 17")
+    assert len(keys) >= 55, (
+        f"summarize() returns only {len(keys)} keys: the brief adds 42 "
+        "to the original 17")
     binary = entity_descriptions("binary_sensor.py")
     sensors = entity_descriptions("sensor.py")
+    attribute_only = attribute_only_keys()
     assert sorted(binary) == ["busy", "up"], (
         f"binary_sensor.py covers {sorted(binary)}, the brief says up and "
         "busy")
-    assert sorted(sensors) == sorted(set(keys) - {"up", "busy"}), (
+    assert "gpus" in keys, "summarize() no longer returns the per-GPU list"
+    assert attribute_only <= set(keys), (
+        f"sensor.py hangs {sorted(attribute_only - set(keys))} off "
+        "summarize() keys that are never polled")
+    assert sorted(sensors) == sorted(
+        set(keys) - {"up", "busy", "gpus"} - attribute_only), (
         f"sensor.py covers {sorted(sensors)} but summarize() returns "
         f"{sorted(keys)}")
 
@@ -433,6 +482,177 @@ def test_numeric_sensors_carry_their_units():
     wrong = {key: sensors.get(key) for key, want in expected.items()
              if sensors.get(key) != want}
     assert not wrong, f"these sensors do not carry the unit the brief names: {wrong}"
+
+
+# --- the new sensors: translations, HA names, the per-GPU plan --------
+
+def sensor_translation_keys():
+    """Every translation_key the static sensor descriptions name."""
+    tree = ast.parse((PACKAGE / "sensor.py").read_text(encoding="utf-8"))
+    keys = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id.endswith("EntityDescription")):
+            continue
+        for keyword in node.keywords:
+            if (keyword.arg == "translation_key"
+                    and isinstance(keyword.value, ast.Constant)):
+                keys.append(keyword.value.value)
+    return keys
+
+
+def test_new_sensor_descriptions_have_translations():
+    """Every static sensor description names its entity through a
+    translation key; a key strings.json or en.json does not carry
+    renders as a blank name in the UI. The two files must stay
+    identical (the brief). The per-GPU descriptions carry a literal
+    name with the GPU index in it instead, so they need no key."""
+    keys = sensor_translation_keys()
+    assert len(keys) >= 44, (
+        f"only {len(keys)} translation keys: the brief adds 29 sensors "
+        "to the original 15")
+    strings = read_json("strings.json")
+    english = read_json("translations/en.json")
+    assert strings["entity"] == english["entity"], (
+        "strings.json and translations/en.json no longer carry identical "
+        "entity sections")
+    for name, section in (("strings.json", strings), ("en.json", english)):
+        sensors = section["entity"]["sensor"]
+        missing = sorted(set(keys) - set(sensors))
+        assert not missing, f"{name} entity.sensor has no entry for {missing}"
+        unnamed = sorted(key for key in set(keys) & set(sensors)
+                         if not sensors[key].get("name"))
+        assert not unnamed, f"{name}: {unnamed} have no name"
+
+
+def ha_attr_names(source, cls):
+    """Every ClassName.<NAME> used in one source string."""
+    return {node.attr
+            for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name) and node.value.id == cls}
+
+
+def test_device_classes_and_units_exist():
+    """Every device class, state class, entity category and unit the
+    sensor platform names must exist in Home Assistant at the manifest's
+    minimum: naming a member the enum lacks raises AttributeError while
+    the platform is imported, HA logs an ImportError and the entry never
+    sets up — the binary-sensor fix on this repo was exactly that bug.
+    Checked against the recorded upstream surfaces (fixtures/ha/
+    sensor_enums.json and const_units.json), not from memory."""
+    declared = read_json("manifest.json")["homeassistant"]
+    enums = ha_fixture("sensor_enums.json")
+    consts = ha_fixture("const_units.json")
+    for fixture in (enums, consts):
+        assert fixture["homeassistant"] == declared, (
+            f"records HA {fixture['homeassistant']} but the manifest "
+            f"requires {declared}")
+        assert f"/{fixture['homeassistant']}/" in fixture["source"], (
+            f"{fixture['source']} is not pinned to the release it claims, "
+            "so the names in it could move under this test")
+        assert len(fixture["sha256"]) == 64, (
+            "no digest of the upstream file these names came from")
+    assert len(enums["device_classes"]) >= 25, (
+        "sensor_enums.json is trimmed or wrong, and this check would "
+        "pass on anything")
+    assert len(enums["state_classes"]) >= 3 and \
+        len(consts["units"]["UnitOfInformation"]) >= 10
+
+    source = (PACKAGE / "sensor.py").read_text(encoding="utf-8")
+    unknown = []
+    used = ha_attr_names(source, "SensorDeviceClass")
+    assert used, (
+        "sensor.py names no SensorDeviceClass member: the scan found "
+        "nothing, which is not the same as being clean")
+    unknown += [f"SensorDeviceClass.{n}"
+                for n in used - set(enums["device_classes"])]
+    used = ha_attr_names(source, "SensorStateClass")
+    assert used, "sensor.py names no SensorStateClass member at all"
+    unknown += [f"SensorStateClass.{n}"
+                for n in used - set(enums["state_classes"])]
+    unknown += [f"EntityCategory.{n}"
+                for n in ha_attr_names(source, "EntityCategory")
+                - set(consts["entity_categories"])]
+    for cls, members in consts["units"].items():
+        unknown += [f"{cls}.{n}"
+                    for n in ha_attr_names(source, cls) - set(members)]
+    assert not unknown, (
+        f"Home Assistant {declared} has no {sorted(unknown)}: sensor.py "
+        f"would fail to import ({enums['source']}, {consts['source']})")
+    # The guard's own teeth: % is a unit, not a sensor device class —
+    # exactly the kind of name this fixture exists to reject.
+    assert "PERCENTAGE" not in enums["device_classes"], (
+        "PERCENTAGE slipped into the device-class list, so the guard "
+        "would pass on the very bug it exists to catch")
+
+
+def run_gpu_plan():
+    """sensor.py's GPU_METRICS and gpu_sensor_descriptions, extracted by
+    AST and run with stubbed Home Assistant names: they touch no other
+    HA API, so the suite can execute the real per-GPU plan builder."""
+    source = (PACKAGE / "sensor.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    wanted = {"GPU_METRICS", "gpu_sensor_descriptions"}
+    chunks = []
+    for node in tree.body:
+        name = (node.targets[0].id
+                if isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)
+                else getattr(node, "name", None))
+        if name in wanted:
+            chunks.append(ast.get_source_segment(source, node))
+    assert len(chunks) == 2, (
+        "sensor.py no longer defines GPU_METRICS and "
+        "gpu_sensor_descriptions for this check to run")
+
+    class _AnyAttr:
+        def __getattr__(self, name):
+            return name
+
+    namespace = {
+        "SensorEntityDescription": lambda **kwargs: kwargs,
+        "SensorDeviceClass": _AnyAttr(),
+        "SensorStateClass": _AnyAttr(),
+        "UnitOfInformation": _AnyAttr(),
+        "UnitOfTemperature": _AnyAttr(),
+        "UnitOfPower": _AnyAttr(),
+        "PERCENTAGE": "%",
+    }
+    exec(compile("\n".join(chunks), "<sensor.py gpu plan>", "exec"),
+         namespace)
+    return namespace["gpu_sensor_descriptions"], namespace["GPU_METRICS"]
+
+
+def test_per_gpu_sensors_follow_the_gpu_list():
+    """Two GPUs in the live capture give two sets of per-GPU sensors
+    with the index in the name; a Strata with no hardware.gpus (None or
+    an empty list) gives none."""
+    capture = strata_client.summarize({}, json.loads(
+        (pathlib.Path(__file__).parent / "fixtures" / "live" /
+         "metrics.json").read_text(encoding="utf-8"))["response"])["gpus"]
+    assert len(capture) == 2, (
+        "the live capture must carry two GPUs for this test to mean "
+        "anything")
+
+    plan, metrics = run_gpu_plan()
+    assert len(metrics) == 4, (
+        "the brief names four per-GPU sensors: load, VRAM, temperature, "
+        "power")
+    built = plan(capture)
+    assert len(built) == 2 * len(metrics)
+    names = sorted(description["name"] for description, _, _ in built)
+    assert names == sorted(
+        f"GPU {index} {suffix}"
+        for index in (0, 1)
+        for _, suffix, _, _ in metrics), (
+        f"per-GPU entity names {names} lack the GPU index or the brief's "
+        "labels")
+    assert {field for _, _, field in built} == {
+        "util", "mem_used", "temp", "power"}
+    assert plan([]) == []
+    assert plan(None) == []
 
 
 # --- the binary sensor device classes are ones HA has ------------------

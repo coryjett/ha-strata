@@ -26,9 +26,10 @@ Nothing extra to install.
 ## Features
 
 - **Server status**: up, busy, state, model, engine version and drafting mode
-- **Performance**: live and mean decode speed, prefill speed and queued requests
-- **Memory and cache**: free VRAM, max context and conversation-cache use
-- **Hardware**: GPU load, temperature and power, VRAM, CPU, RAM and disk
+- **Performance**: live and mean decode speed, prefill speed, queued requests and the live phase
+- **Memory and cache**: free VRAM, context fill and conversation-cache use
+- **Lifetime totals**: requests, tokens, prompt reuse and draft acceptance since Strata started
+- **Hardware**: per-GPU load, VRAM, temperature and power, PCIe, CPU, RAM and disk
 - **Assist agent**: voice and chat through Strata's OpenAI-compatible API, with Home Assistant tools, or through any other OpenAI-compatible endpoint
 - **Optional API key**: for a Strata started with one
 

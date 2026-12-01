@@ -1,7 +1,8 @@
 """The strata integration's DataUpdateCoordinator.
 
 One poll is both bodies — ``/health`` and ``/metrics`` — reduced to one
-flat dict by ``strata_client.summarize``. A failed poll raises
+dict of sensor values (with one nested per-GPU dict) by
+``strata_client.summarize``. A failed poll raises
 ``UpdateFailed``, which makes every entity of this entry unavailable:
 a poll that never answered must never read as a zero.
 """

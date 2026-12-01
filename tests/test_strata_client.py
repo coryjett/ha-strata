@@ -95,6 +95,50 @@ def test_summarize_generating():
         "cache_slots": 16,
         "cache_restores": 221,
         "drafting": "mtp",
+        # the trimmed fixture has no totals/hardware/experts fields:
+        # those keys are None, the live/cache/request ones carry values
+        "phase": "writing a tool call: get_current_time",
+        "elapsed_s": 76.4,
+        "max_tokens": 32000,
+        "reused": 46746,
+        "context_fill_pct": 18.5,
+        "total_requests": None,
+        "total_prompt_tokens": None,
+        "total_output_tokens": None,
+        "total_reused_tokens": None,
+        "reuse_pct": None,
+        "draft_accept_pct": None,
+        "avg_prompt_tokens": None,
+        "avg_output_tokens": None,
+        "since": None,
+        "experts_in_vram": None,
+        "experts_total": None,
+        "expert_cache_gib": None,
+        "cache_used_gib": 9.5,
+        "cache_budget_gib": 40.0,
+        "cache_evictions": 0,
+        "cache_parks": 225,
+        "cache_requests_reused_pct": None,
+        "cache_last_event": "restored",
+        "last_duration_s": 5.7,
+        "last_first_token_s": None,
+        "last_decode_tok_s": None,
+        "last_hit_rate_pct": None,
+        "last_finish": "stop",
+        "gpu_util_pct": None,
+        "gpu_mem_used_gib": None,
+        "gpu_mem_total_gib": None,
+        "gpu_temp_c": None,
+        "gpu_power_w": None,
+        "gpu_power_limit_w": None,
+        "pcie_mb_s": None,
+        "pcie_link": None,
+        "cpu_pct": None,
+        "ram_used_gib": None,
+        "ram_total_gib": None,
+        "disk_read_mb_s": None,
+        "disk_write_mb_s": None,
+        "gpus": None,
     }
 
 
@@ -112,13 +156,27 @@ def test_summarize_idle():
 
 def test_summarize_missing_keys_gives_none():
     # A Strata version that reports none of these fields must not raise
-    # and must not invent zeros: every value None, up False.
+    # and must not invent zeros: every value None (the per-GPU list
+    # included), up False.
     values = summarize({}, {})
     assert set(values) == {
         "up", "model", "engine_version", "state", "busy", "queued",
         "tok_s", "tok_s_mean", "prefill_tok_s_mean", "prompt_tokens",
         "generated", "max_context", "vram_free_mib", "cache_parked",
         "cache_slots", "cache_restores", "drafting",
+        "phase", "elapsed_s", "max_tokens", "reused", "context_fill_pct",
+        "total_requests", "total_prompt_tokens", "total_output_tokens",
+        "total_reused_tokens", "reuse_pct", "draft_accept_pct",
+        "avg_prompt_tokens", "avg_output_tokens", "since",
+        "experts_in_vram", "experts_total", "expert_cache_gib",
+        "cache_used_gib", "cache_budget_gib", "cache_evictions",
+        "cache_parks", "cache_requests_reused_pct", "cache_last_event",
+        "last_duration_s", "last_first_token_s", "last_decode_tok_s",
+        "last_hit_rate_pct", "last_finish",
+        "gpu_util_pct", "gpu_mem_used_gib", "gpu_mem_total_gib",
+        "gpu_temp_c", "gpu_power_w", "gpu_power_limit_w", "pcie_mb_s",
+        "pcie_link", "cpu_pct", "ram_used_gib", "ram_total_gib",
+        "disk_read_mb_s", "disk_write_mb_s", "gpus",
     }
     assert values["up"] is False
     assert all(value is None for key, value in values.items()
@@ -139,7 +197,154 @@ def test_summarize_partial_metric_blocks():
     assert values["cache_parked"] is None
 
 
-# --- /health and /metrics ----------------------------------------------
+# --- the full Monitor-page parse: the live capture ----------------------
+
+def live_capture():
+    """The verbatim GET /metrics body from fixtures/live/metrics.json."""
+    with open(FIXTURES / "live" / "metrics.json", encoding="utf-8") as fh:
+        return json.load(fh)["response"]
+
+
+def test_metrics_parse_full_capture():
+    """Every value the brief lists, each expectation recomputed from the
+    capture's own fields — the captured numbers are not hard-coded."""
+    capture = live_capture()
+    engine, live = capture["engine"], capture["live"]
+    totals, hardware = capture["totals"], capture["hardware"]
+    cache = capture["conversation_cache"]
+    last = capture["requests"][0]
+    values = summarize({}, capture)
+
+    assert values["phase"] == live["phase"]
+    assert values["elapsed_s"] == live["elapsed_s"]
+    assert values["max_tokens"] == live["max_tokens"]
+    assert values["reused"] == live["reused"]
+    assert values["context_fill_pct"] == round(
+        live["prompt_tokens"] / engine["max_context"] * 100, 1)
+
+    assert values["total_requests"] == totals["requests"]
+    assert values["total_prompt_tokens"] == totals["prompt_tokens"]
+    assert values["total_output_tokens"] == totals["output_tokens"]
+    assert values["total_reused_tokens"] == totals["reused"]
+    assert values["reuse_pct"] == round(
+        totals["reused"] / totals["prompt_tokens"] * 100, 1)
+    assert values["draft_accept_pct"] == round(
+        totals["drafts_accepted"] / totals["drafts_offered"] * 100, 1)
+    assert values["avg_prompt_tokens"] == round(
+        totals["prompt_tokens"] / totals["requests"], 1)
+    assert values["avg_output_tokens"] == round(
+        totals["output_tokens"] / totals["requests"], 1)
+    assert values["since"] == totals["since"]
+
+    assert values["experts_in_vram"] == engine["expert_slots"]
+    assert values["experts_total"] == engine["experts"]
+    assert values["expert_cache_gib"] == round(
+        engine["expert_cache_mib"] / 1024, 1)
+
+    assert values["cache_used_gib"] == round(cache["bytes"] / 2**30, 1)
+    assert values["cache_budget_gib"] == round(cache["budget_mib"] / 1024, 1)
+    assert values["cache_evictions"] == cache["evictions"]
+    assert values["cache_parks"] == cache["parks"]
+    assert values["cache_requests_reused_pct"] == round(
+        cache["requests_reused"] / cache["requests"] * 100, 1)
+    assert values["cache_last_event"] == cache["last_event"]
+
+    assert values["last_duration_s"] == last["duration_s"]
+    assert values["last_first_token_s"] == last["first_engine_token_s"]
+    assert values["last_decode_tok_s"] == last["decode_tok_s"]
+    assert values["last_hit_rate_pct"] == round(last["hit_rate"] * 100, 1)
+    assert values["last_finish"] == last["finish"]
+
+    assert values["gpu_util_pct"] == hardware["gpu_util"]
+    assert values["gpu_mem_used_gib"] == round(
+        hardware["gpu_mem_used"] / 2**30, 1)
+    assert values["gpu_mem_total_gib"] == round(
+        hardware["gpu_mem_total"] / 2**30, 1)
+    # the hottest card, which is what hardware.gpu_temp reports
+    assert values["gpu_temp_c"] == hardware["gpu_temp"]
+    assert values["gpu_temp_c"] == max(
+        gpu["temp"] for gpu in hardware["gpus"])
+    assert values["gpu_power_w"] == hardware["gpu_power"]
+    assert values["gpu_power_limit_w"] == hardware["gpu_power_limit"]
+    assert values["pcie_mb_s"] == round(
+        hardware["gpu_pcie_rx_mb"] + hardware["gpu_pcie_tx_mb"], 1)
+    bottleneck = hardware["gpu_pcie_bottleneck"]
+    assert values["pcie_link"] == (
+        f"Gen{bottleneck['gen']} x{bottleneck['width']}")
+    assert values["cpu_pct"] == hardware["cpu"]
+    assert values["ram_used_gib"] == round(hardware["ram_used"] / 2**30, 1)
+    assert values["ram_total_gib"] == round(hardware["ram_total"] / 2**30, 1)
+    assert values["disk_read_mb_s"] == hardware["disk_read_mb"]
+    assert values["disk_write_mb_s"] == hardware["disk_write_mb"]
+
+    # both GPUs of the capture, keyed by index
+    assert set(values["gpus"]) == {gpu["index"] for gpu in hardware["gpus"]}
+    assert len(values["gpus"]) == 2
+    for gpu in hardware["gpus"]:
+        entry = values["gpus"][gpu["index"]]
+        assert entry["name"] == gpu["name"]
+        assert entry["util"] == gpu["util"]
+        assert entry["mem_used"] == round(gpu["mem_used"] / 2**30, 1)
+        assert entry["temp"] == gpu["temp"]
+        assert entry["power"] == gpu["power"]
+        assert entry["power_limit"] == gpu["power_limit"]
+
+
+@pytest.mark.parametrize("name",
+                         ["metrics_idle.json", "metrics_generating.json"])
+def test_metrics_parse_without_hardware_or_totals(name):
+    """The two small fixtures carry no totals and no hardware block: a
+    Strata that omits a block must still load, with every value from
+    those blocks unknown — None, never zero — and the blocks it does
+    carry still parsing."""
+    metrics = fixture(name)
+    values = summarize(fixture("health.json"), metrics)
+    for key in (
+        "total_requests", "total_prompt_tokens", "total_output_tokens",
+        "total_reused_tokens", "reuse_pct", "draft_accept_pct",
+        "avg_prompt_tokens", "avg_output_tokens", "since",
+        "experts_in_vram", "experts_total", "expert_cache_gib",
+        "gpu_util_pct", "gpu_mem_used_gib", "gpu_mem_total_gib",
+        "gpu_temp_c", "gpu_power_w", "gpu_power_limit_w", "pcie_mb_s",
+        "pcie_link", "cpu_pct", "ram_used_gib", "ram_total_gib",
+        "disk_read_mb_s", "disk_write_mb_s", "gpus",
+    ):
+        assert values[key] is None, f"{name}: {key} is not None"
+    cache = metrics["conversation_cache"]
+    assert values["cache_used_gib"] == round(cache["bytes"] / 2**30, 1)
+    assert values["cache_budget_gib"] == round(cache["budget_mib"] / 1024, 1)
+    assert values["cache_parks"] == cache["parks"]
+    assert values["cache_last_event"] == cache["last_event"]
+    last = metrics["requests"][0]
+    assert values["last_duration_s"] == last["duration_s"]
+    assert values["last_finish"] == last["finish"]
+
+
+def test_metrics_parse_zero_denominators():
+    """A Strata that has served nothing yet: drafts_offered 0, requests
+    0 and max_context 0 must give unknown ratios, not a
+    ZeroDivisionError; the counts themselves stay real zeros."""
+    values = summarize(
+        {"status": "ok", "loaded": True},
+        {
+            "engine": {"max_context": 0},
+            "live": {"state": "idle", "prompt_tokens": 0},
+            "totals": {"requests": 0, "prompt_tokens": 0,
+                       "output_tokens": 0, "reused": 0,
+                       "drafts_offered": 0, "drafts_accepted": 0},
+            "conversation_cache": {"requests": 0, "requests_reused": 0},
+            "requests": [],
+        },
+    )
+    assert values["context_fill_pct"] is None
+    assert values["reuse_pct"] is None
+    assert values["draft_accept_pct"] is None
+    assert values["avg_prompt_tokens"] is None
+    assert values["avg_output_tokens"] is None
+    assert values["cache_requests_reused_pct"] is None
+    assert values["last_duration_s"] is None
+    assert values["total_requests"] == 0
+    assert values["cache_evictions"] is None
 
 def test_get_health_ok():
     body = json.dumps(fixture("health.json"))
