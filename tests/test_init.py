@@ -12,16 +12,23 @@ network. The canned answers are the recorded fixtures: health.json,
 the verbatim /metrics capture under fixtures/live/, and a /v1/models
 body naming the recorded model id.
 
-CI installs the harness (tests.yml installs requirements_test.txt),
-so the tests run in full there. The pod and the verifier run the
-suite in interpreters that never saw requirements_test.txt — the
-pinned harness build needs Python 3.14 and those have 3.11 — and
-there the mark below skips the four tests at RUN time. Deliberately
-not a collection-time importorskip: that leaves pytest with nothing
-collected (exit code 5), which a per-file pass over this file reads
-as a failing test; a run-time skip reports the tests skipped and
-exits 0. The harness-dependent imports sit behind the same flag so
-collection never raises on them either.
+CI installs the harness (tests.yml installs requirements_test.txt,
+which needs Python 3.14), so the tests run in full there. That venv
+also needs the test-only voluptuous pin in requirements_test.txt:
+Home Assistant 2026.9 replaced voluptuous with probatio and
+stopped installing it, while config_flow.py still builds its
+schemas with vol.* — without the pin the import block below raises
+ModuleNotFoundError: voluptuous and the whole file errors at
+collection, which is not the same as the tests failing.
+
+An interpreter that never installed requirements_test.txt — the
+bare venvs that run the static half of the suite — gets the mark
+below instead: it skips the four tests at RUN time, and the
+harness-dependent imports sit behind the same flag so collection
+never raises on them either. Deliberately not a collection-time
+importorskip: that leaves pytest with nothing collected (exit code
+5), which a per-file pass over this file reads as a failing test;
+a run-time skip reports the tests skipped and exits 0.
 
 What each test pins:
 
@@ -48,8 +55,9 @@ import pathlib
 
 import pytest
 
-# The CI-only harness (see the docstring): installed in CI, absent in
-# the pod and the verifier. Everything imported below — homeassistant,
+# The CI-only harness (see the docstring): present wherever
+# requirements_test.txt was installed, absent in a bare venv.
+# Everything imported below — homeassistant,
 # the harness's MockConfigEntry, and custom_components.strata itself —
 # needs it, so the imports sit behind this flag and the tests behind
 # the mark built from it; collection succeeds either way, and without

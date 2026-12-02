@@ -1,4 +1,14 @@
-# What CI installs to run the suite. This harness pins the Home
-# Assistant release CI tests against (homeassistant==2026.10.4), so
-# it is the whole file; the suite itself imports neither.
+# What CI installs to run the suite. The harness pins the Home
+# Assistant release CI tests against (homeassistant==2026.10.4) and
+# needs Python 3.14 (its own requires-python).
 pytest-homeassistant-custom-component==0.13.375
+# Test-only pin, needed by the harness venv alone. Home Assistant
+# 2026.9 replaced voluptuous with probatio and stopped installing
+# it, but custom_components/strata/config_flow.py still builds its
+# schemas with vol.*; without this line the harness venv (HA
+# 2026.10.4) has no voluptuous, tests/test_init.py's import of the
+# config flow dies with ModuleNotFoundError: voluptuous, and the
+# whole file errors at collection. 0.15.2 is the last version Home
+# Assistant itself pinned (2026.8). Porting config_flow.py to
+# probatio retires this line.
+voluptuous==0.15.2
