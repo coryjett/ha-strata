@@ -29,8 +29,10 @@ reimplementation of the same API — and stopped installing
 voluptuous, so a harness venv (HA 2026.10.4, pinned in
 requirements_test.txt) can have no voluptuous module at all:
 test_init.py's import of the config flow then dies with
-ModuleNotFoundError and the whole file becomes one collection
-error, which is not the same as these tests failing. The real fix
+ModuleNotFoundError, and test_init.py's import gate reads a missing
+module as a venv that cannot host the integration and skips its
+four tests — silently, which is worse than a failure: the harness
+tests would not run in the one venv that can run them. The real fix
 is porting config_flow.py to probatio — outside this brief's file
 list — so the test harness hands the name over first: wherever
 probatio is present and voluptuous is not, alias it before any test

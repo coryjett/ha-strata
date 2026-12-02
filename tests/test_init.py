@@ -18,9 +18,12 @@ has no voluptuous — Home Assistant 2026.9 moved schema validation
 to its probatio reimplementation and stopped installing it — while
 config_flow.py still builds its schemas with vol.*; the conftest
 aliases probatio under the voluptuous name so the import block
-below does not die with ModuleNotFoundError: voluptuous, which
-would error the whole file at collection rather than fail these
-tests.
+below gets a package it can actually load. Without the alias the
+config flow's import would raise ModuleNotFoundError: voluptuous,
+the gate below would read that as a venv that cannot host the
+integration, and these tests would skip in CI too — silently, the
+one outcome this file must never allow for the venv that installs
+requirements_test.txt.
 
 An interpreter that never installed requirements_test.txt — the
 bare venvs that run the static half of the suite — gets the mark
@@ -30,6 +33,21 @@ never raises on them either. Deliberately not a collection-time
 importorskip: that leaves pytest with nothing collected (exit code
 5), which a per-file pass over this file reads as a failing test;
 a run-time skip reports the tests skipped and exits 0.
+
+The same run-time skip covers a harness venv that is not CI's: a
+prebuilt one, never built from requirements_test.txt, can run a
+Home Assistant older than the integration's own minimum (hacs.json:
+2026.11.0), and such a venv cannot import the package at all —
+ai_task.py and conversation.py import probatio at module level,
+and Home Assistant only started installing probatio in 2026.9. So
+the import block below runs under a try for ModuleNotFoundError
+alone: a whole module the venv does not have is a fact about the
+venv, and the four tests skip with the exception as the reason. A
+missing NAME is deliberately not caught: ImportError "cannot import
+name ..." and AttributeError are the integration meeting a Home
+Assistant surface it was not written for — the exact loader bugs
+this file exists to catch — and those still error the file at
+collection, here and in CI, where they belong.
 
 What each test pins:
 
@@ -66,40 +84,54 @@ import pytest
 HARNESS = (importlib.util.find_spec("pytest_homeassistant_custom_component")
            is not None
            and importlib.util.find_spec("homeassistant") is not None)
-
-pytestmark = pytest.mark.skipif(
-    not HARNESS,
-    reason="the HA test harness (requirements_test.txt) is not installed")
+_SKIP = "the HA test harness (requirements_test.txt) is not installed"
 
 if HARNESS:
-    from homeassistant.config_entries import ConfigEntryState
-    from homeassistant.data_entry_flow import FlowResultType
-    from homeassistant.helpers import entity_registry as er
-    from pytest_homeassistant_custom_component.common import (
-        MockConfigEntry,
-    )
+    try:
+        from homeassistant.config_entries import ConfigEntryState
+        from homeassistant.data_entry_flow import FlowResultType
+        from homeassistant.helpers import entity_registry as er
+        from pytest_homeassistant_custom_component.common import (
+            MockConfigEntry,
+        )
 
-    from custom_components.strata import (
-        PLATFORMS,
-        ai_task,
-        config_flow,
-        conversation,
-        coordinator,
-    )
-    from custom_components.strata.const import (
-        CONF_API_KEY,
-        CONF_ASSIST_ENDPOINT,
-        CONF_LLM_API,
-        CONF_MAX_TOKENS,
-        CONF_MODEL,
-        CONF_POLL_INTERVAL,
-        CONF_PROMPT,
-        CONF_TEMPERATURE,
-        CONF_URL,
-        DOMAIN,
-        ENDPOINT_STRATA,
-        LLM_API_ASSIST,
-    )
+        from custom_components.strata import (
+            PLATFORMS,
+            ai_task,
+            config_flow,
+            conversation,
+            coordinator,
+        )
+        from custom_components.strata.const import (
+            CONF_API_KEY,
+            CONF_ASSIST_ENDPOINT,
+            CONF_LLM_API,
+            CONF_MAX_TOKENS,
+            CONF_MODEL,
+            CONF_POLL_INTERVAL,
+            CONF_PROMPT,
+            CONF_TEMPERATURE,
+            CONF_URL,
+            DOMAIN,
+            ENDPOINT_STRATA,
+            LLM_API_ASSIST,
+        )
+    except ModuleNotFoundError as exc:
+        # Only a whole missing module (see the docstring): a harness
+        # venv whose Home Assistant predates the integration's own
+        # minimum can lack a module the package imports — probatio,
+        # which Home Assistant only started installing in 2026.9,
+        # is what ai_task.py and conversation.py need. That is a
+        # fact about the venv, so the tests skip with the exception
+        # as the reason. A missing NAME — ImportError "cannot import
+        # name ..." or AttributeError, the shape of a
+        # BinarySensorDeviceClass the enum does not have — is the
+        # loader bug these tests exist to catch and is deliberately
+        # NOT caught: it still errors the file at collection.
+        HARNESS = False
+        _SKIP = f"this venv cannot import the integration: {exc}"
+
+pytestmark = pytest.mark.skipif(not HARNESS, reason=_SKIP)
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 
