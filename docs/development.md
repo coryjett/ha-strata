@@ -33,7 +33,7 @@ methods and chat-log / task use against the recorded API in
 ## Releases
 
 The `version` in `custom_components/strata/manifest.json` is the release tag
-without its leading `v`: manifest `0.1.0` is tagged `v0.1.0`. HACS and the Home
+without its leading `v`: manifest `0.1.1` is tagged `v0.1.1`. HACS and the Home
 Assistant Marketplace (built into Home Assistant since 2026.11, reading the
 same `hacs/default` catalog) require the manifest version to equal the tag, so
 cut the tag and bump the manifest in step. The `homeassistant` minimum must
