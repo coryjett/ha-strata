@@ -14,12 +14,13 @@ body naming the recorded model id.
 
 CI installs the harness (tests.yml installs requirements_test.txt,
 which needs Python 3.14), so the tests run in full there. That venv
-also needs the test-only voluptuous pin in requirements_test.txt:
-Home Assistant 2026.9 replaced voluptuous with probatio and
-stopped installing it, while config_flow.py still builds its
-schemas with vol.* — without the pin the import block below raises
-ModuleNotFoundError: voluptuous and the whole file errors at
-collection, which is not the same as the tests failing.
+has no voluptuous — Home Assistant 2026.9 moved schema validation
+to its probatio reimplementation and stopped installing it — while
+config_flow.py still builds its schemas with vol.*; the conftest
+aliases probatio under the voluptuous name so the import block
+below does not die with ModuleNotFoundError: voluptuous, which
+would error the whole file at collection rather than fail these
+tests.
 
 An interpreter that never installed requirements_test.txt — the
 bare venvs that run the static half of the suite — gets the mark

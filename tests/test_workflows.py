@@ -25,13 +25,9 @@ import pathlib
 ROOT = pathlib.Path(__file__).parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-# The pins requirements_test.txt carries: the harness, which pins the
-# Home Assistant release CI runs the suite against, and voluptuous —
-# test-only, needed because Home Assistant 2026.9 replaced it with
-# probatio and stopped installing it while the integration's
-# config_flow still builds its schemas with vol.*.
+# The one pin requirements_test.txt carries; the harness pins the Home
+# Assistant release CI runs the suite against.
 HARNESS_PIN = "pytest-homeassistant-custom-component==0.13.375"
-VOLUPTUOUS_PIN = "voluptuous==0.15.2"
 
 
 # ---------------------------------------------------------------------------
@@ -302,13 +298,13 @@ def test_tests_yml_installs_the_pinned_harness_and_runs_pytest():
         "cannot drift out of the pipeline's sight")
 
 
-def test_requirements_test_txt_is_the_harness_plus_test_only_pins():
+def test_requirements_test_txt_is_that_one_pin():
     text = (ROOT / "requirements_test.txt").read_text(encoding="utf-8")
     pins = [line.strip() for line in text.splitlines()
             if line.strip() and not line.strip().startswith("#")]
-    assert pins == [HARNESS_PIN, VOLUPTUOUS_PIN], (
-        f"requirements_test.txt is the harness plus the documented "
-        f"test-only pins, every one exact; found {pins}")
+    assert pins == [HARNESS_PIN], (
+        f"requirements_test.txt is that one pin — the harness pins Home "
+        f"Assistant itself; found {pins}")
 
 
 def test_pytest_ini_gives_the_harness_asyncio_auto_mode():

@@ -1,5 +1,5 @@
-"""The fixture that lets tests/ run the integration inside Home
-Assistant.
+"""The fixture and the import shim that let tests/ run the integration
+inside Home Assistant.
 
 tests/test_init.py loads custom_components/strata for real, under the
 test harness pinned in requirements_test.txt
@@ -21,7 +21,30 @@ collection in a venv without it. Without the harness the name stays
 unbound — and the only tests that request it live in test_init.py,
 whose skipif mark skips them at run time without the harness, so the
 unbound name is never requested.
+
+The block after it is the voluptuous alias, for the same guarded
+reason. config_flow.py builds its schemas with vol.*, but Home
+Assistant 2026.9 moved schema validation to probatio — a clean-room
+reimplementation of the same API — and stopped installing
+voluptuous, so a harness venv (HA 2026.10.4, pinned in
+requirements_test.txt) can have no voluptuous module at all:
+test_init.py's import of the config flow then dies with
+ModuleNotFoundError and the whole file becomes one collection
+error, which is not the same as these tests failing. The real fix
+is porting config_flow.py to probatio — outside this brief's file
+list — so the test harness hands the name over first: wherever
+probatio is present and voluptuous is not, alias it before any test
+module imports the package. The names config_flow uses — Schema,
+Required, Optional, All, Coerce, Range, In — are all in probatio's
+voluptuous-compatibility surface; ai_task.py and conversation.py
+already import probatio itself for to_openapi. A venv that already
+provides voluptuous — real, or Home Assistant's own compat alias
+where the release installs one — keeps it: the try below is a no-op
+there. A bare venv has neither, and test_init.py's skipif skips the
+tests that would need the alias.
 """
+
+import sys
 
 try:
     from pytest_homeassistant_custom_component.plugins import (  # noqa: F401
@@ -29,3 +52,17 @@ try:
     )
 except ImportError:
     pass
+
+# Alias probatio under the voluptuous name when nothing else
+# provides it (see the docstring): a conftest runs before any test
+# module is imported, so config_flow's ``import voluptuous as vol``
+# finds the module here first.
+try:
+    import voluptuous  # noqa: F401
+except ImportError:
+    try:
+        import probatio
+
+        sys.modules["voluptuous"] = probatio
+    except ImportError:
+        pass
