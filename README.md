@@ -40,9 +40,7 @@ Nothing extra to install.
 
 1. In HACS, add `https://github.com/coryjett/ha-strata` as a custom repository (category **Integration**) and download it.
 2. Restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration → Strata**, or use this button:
-
-   [![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=strata)
+3. Go to **Settings → Devices & services → Add integration → Strata** ([![Add integration](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=strata)).
 
 ## Documentation
 
