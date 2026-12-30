@@ -1,5 +1,6 @@
-"""The fixture and the import shim that let tests/ run the integration
-inside Home Assistant.
+"""The fixture, the import shim and the pruning block that let one
+pytest session run the integration inside Home Assistant and the
+static checks next to it.
 
 tests/test_init.py loads custom_components/strata for real, under the
 test harness pinned in requirements_test.txt
