@@ -391,10 +391,18 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
     assert "__module__" in src and "_phcc.__name__" in src, (
         "the fix must discriminate on the fixture's owning module "
         "(fixturedef.func.__module__ vs _phcc.__name__)")
-    assert '_phcc.__name__ +' in src, (
-        "the fix must cover the whole plugin package, not only its "
-        "plugins module: a fixture the package defines in another of "
-        "its modules is the plugin's fixture all the same")
+    # The package, not the one module these fixtures happen to live in
+    # today: a fixture a later release moves to another module of the
+    # package is the plugin's fixture all the same. The package name
+    # must come from the imported plugin module, not from a hardcoded
+    # string a rename or a vendored copy leaves behind.
+    assert "startswith(_PHCC_PACKAGE" in src, (
+        "the fix must match the package prefix in the predicate, not "
+        "just name the package: matching only the module the fixtures "
+        "live in today is the narrower rule")
+    assert "pytest_homeassistant_custom_component" not in src, (
+        "the fix must derive the package name from the imported "
+        "plugin module instead of hardcoding it")
     # Every scope, with no scope filter in the predicate at all: the
     # third failed revision pruned only the plugin module's
     # function-scoped autouse fixtures and measured 108 errors again,
@@ -403,15 +411,23 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
     # fixture is set up on the first request that keeps it, and the
     # only items that keep the plugin's are test_init.py's, so
     # pruning them from a static item takes nothing away from them.
-    assert ".scope" not in src, (
+    scope_reads = [probe for probe in (".scope", '"scope"', "'scope'")
+                   if probe in src]
+    assert not scope_reads, (
         "the fix must prune the plugin's autouse fixtures at every "
-        "scope, not only the function-scoped ones")
-    # Only the autouse ones: a fixture a static test requests by name
-    # is the test's own choice, and pruning it would silently strip
-    # the test's argument.
+        "scope: fixturedef.scope == ... and getattr(fixturedef, "
+        "'scope') are the same function-only filter, written twice")
+    # Only the autouse ones, and never a name the item asked for: a
+    # fixture in the test's own signature or in an indirect parametrize
+    # is the test's choice, and pruning it leaves the argument in the
+    # signature, where pytest dies with a KeyError filling it.
     assert "_autouse" in src, (
         "the fix must prune only the plugin's autouse fixtures, not "
-        "ones a static test requested by name")
+        "the plain ones a static test requests by name")
+    assert "argnames" in src, (
+        "the fix must leave the names a static test asked for in its "
+        "closure: autouse-ness alone cannot tell an asked-for fixture "
+        "from one the plugin forced into the closure")
     # The one exception, and the two mechanisms that measured still
     # failing in the harness venv must not come back: redefining the
     # plugin's autouse names as no-op fixtures (five names cannot

@@ -52,10 +52,10 @@ EVERY test in the session — verify_cleanup, configure_event_loop,
 enable_event_loop_debug, skip_stop_scripts, reset_globals,
 fail_on_log_exception, disable_http_server and the two
 expected_lingering_* flags at function scope, garbage_collection and
-evict_faked_translations at module scope, bcrypt_cost, mock_network,
-mock_get_source_ip, translations_once, mock_zeroconf_resolver and
-mock_bluetooth_adapters at session scope — and they police Home
-Assistant test hygiene: lingering HA tasks, timers, threads and
+evict_faked_translations at module scope, and configure_session_event_loop,
+bcrypt_cost, mock_network, mock_get_source_ip, translations_once,
+mock_zeroconf_resolver and mock_bluetooth_adapters at session scope —
+and they police Home Assistant test hygiene: lingering HA tasks, timers,
 socket attempts, the UTC default timezone, respx routes, script
 stop-handles, HA's own globals. They assume the test ran inside that
 machinery. The static checks deliberately never touch Home Assistant,
@@ -140,6 +140,12 @@ except ImportError:
 # test_init.py, the one module that runs inside Home Assistant, gets
 # the plugin's real bodies untouched.
 if _phcc is not None:
+    # The package the plugin module lives in. The discriminator is the
+    # package, not the single module these fixtures happened to be
+    # defined in when this was written: the plugin package has several
+    # modules, and a fixture a later release moves between them is the
+    # plugin's fixture all the same.
+    _PHCC_PACKAGE = _phcc.__package__ or _phcc.__name__
 
     def _plugin_policed(name, fixtureinfo):
         """True if `name` resolves, for this item's fixtureinfo, to an
@@ -151,16 +157,17 @@ if _phcc is not None:
         Assistant plumbing around a static module and session as the
         function-scoped ones run around the test, and it is set up on
         the first request that keeps it — the only items that keep
-        the plugin's are test_init.py's. Only the autouse ones: a
-        fixture a test requested by name is the test's own choice,
-        and pruning it would silently strip the test's argument."""
+        the plugin's are test_init.py's. Only the autouse ones: the
+        plugin's plain fixtures — hass, aiohttp_client, hass_storage
+        and the rest — reach a closure only because some test asked
+        for them, and the hook leaves every asked name alone."""
         fixturedefs = fixtureinfo.name2fixturedefs.get(name)
         if not fixturedefs:
             return False
         fixturedef = fixturedefs[-1]
         module = getattr(fixturedef.func, "__module__", "")
         return (module == _phcc.__name__
-                or module.startswith(_phcc.__name__ + ".")) and bool(
+                or module.startswith(_PHCC_PACKAGE + ".")) and bool(
             getattr(fixturedef, "_autouse", False))
 
     def pytest_collection_modifyitems(items):
@@ -172,8 +179,18 @@ if _phcc is not None:
             fixtureinfo = getattr(item, "_fixtureinfo", None)
             if fixtureinfo is None:
                 continue
+            # A name the test asks for itself — in its signature or
+            # through an indirect parametrize — is the test's own
+            # choice, and autouse-ness alone cannot tell it apart from
+            # a fixture the plugin forced into the closure: pruning a
+            # requested one leaves the argument in the function's
+            # signature and pytest dies with a KeyError filling it.
+            callspec = getattr(item, "callspec", None)
+            asked = set(fixtureinfo.argnames)
+            asked.update(getattr(callspec, "params", None) or ())
             policed = {name for name in fixtureinfo.names_closure
-                       if _plugin_policed(name, fixtureinfo)}
+                       if name not in asked
+                       and _plugin_policed(name, fixtureinfo)}
             if policed:
                 # names_closure is the very list item.fixturenames
                 # aliases, and slice-assigning it is how pytest's own
