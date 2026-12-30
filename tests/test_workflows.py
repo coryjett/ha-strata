@@ -5,8 +5,11 @@ the pipelines have: both files must parse and carry the pieces the
 pipelines are made of — HACS validation and hassfest on every push
 and pull request plus nightly (the catalog and the actions move under
 commits that did not touch this repo), the suite on Python 3.14 with
-the harness pinned in requirements_test.txt, and the root pytest.ini
-that puts the harness's async fixtures in pytest-asyncio's auto mode.
+the harness pinned in requirements_test.txt, the root pytest.ini
+that puts the harness's async fixtures in pytest-asyncio's auto
+mode, and the tests/conftest.py that prunes the harness plugin's
+autouse fixtures, at every scope, out of the static half's fixture
+closures (test_tests_conftest_skips_the_harness_plugin_fixtures).
 
 PyYAML is not an option: the dev install docs/development.md
 documents is plain pytest — no Home Assistant, and no PyYAML, which
@@ -19,6 +22,7 @@ quoted or bare scalars. test_the_parser_reads_the_workflow_subset
 keeps that reader honest.
 """
 
+import ast
 import configparser
 import pathlib
 
@@ -323,3 +327,120 @@ def test_pytest_ini_gives_the_harness_asyncio_auto_mode():
     assert options["asyncio_default_fixture_loop_scope"] == "function", (
         "asyncio_default_fixture_loop_scope = function: one fresh event "
         "loop per test, which is what the harness expects")
+
+
+def test_tests_conftest_skips_the_harness_plugin_fixtures():
+    """pytest-homeassistant-custom-component registers autouse fixtures
+    (verify_cleanup, configure_event_loop, enable_event_loop_debug,
+    skip_stop_scripts, reset_globals, fail_on_log_exception,
+    disable_http_server, ...) for EVERY test in the session, and they
+    police Home Assistant test hygiene — lingering HA tasks, timers,
+    threads and socket attempts, the UTC default timezone, HA's own
+    globals — against machinery the static half of this suite never
+    runs. In a harness venv that per-test wiring errored every static
+    test: the 2026-12-30 verifier runs measured 107, then 108 and
+    then 108 errors, 0 failures, one per test outside test_init.py —
+    the second with every function-scoped fixture the plugin defines
+    already cut off at the body from a tryfirst pytest_fixture_setup
+    hook, which is why cutting bodies is not enough: the request
+    itself pulls in the rest; the third with the plugin module's
+    function-scoped autouse fixtures already pruned out of the
+    closures, which is why the module- and session-scoped ones have
+    to go too. tests/conftest.py must prune every autouse fixture the
+    plugin package defines, at any scope, out of each static item's
+    fixture closure (names_closure), discriminating on the fixture's
+    owning module rather than a list of names, with test_init.py —
+    the one module that runs inside Home Assistant — as the only
+    exception."""
+    conftest_src = (ROOT / "tests" / "conftest.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(conftest_src)
+
+    # The guard: `if _phcc is not None:` — the block only exists in a
+    # venv that imported the harness plugin.
+    guarded = [node for node in ast.walk(tree)
+               if isinstance(node, ast.If)
+               and isinstance(node.test, ast.Compare)
+               and isinstance(node.test.left, ast.Name)
+               and node.test.left.id == "_phcc"]
+    assert guarded, (
+        "tests/conftest.py must prune the plugin's fixtures only when "
+        "the harness plugin was imported (if _phcc is not None:)")
+
+    # The pruning runs from a collection hook: a fixture an item
+    # never names is a fixture never set up, never torn down, and
+    # never wrapped in the event-loop machinery the request drags in.
+    hooks = [sub for node in guarded
+             for sub in ast.walk(node)
+             if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and sub.name == "pytest_collection_modifyitems"]
+    assert hooks, (
+        "tests/conftest.py must drop the plugin's per-test fixtures "
+        "from a pytest_collection_modifyitems hook")
+    src = "\n".join(ast.unparse(node) for node in guarded)
+
+    # names_closure is the very list item.fixturenames aliases, and
+    # slice-assigning it is how pytest's own prune_dependency_tree
+    # reduces a closure — the pruned names are never requested.
+    assert "names_closure" in src, (
+        "the fix must prune the item's fixture closure "
+        "(names_closure), not just the fixture bodies")
+    # The discriminator is the owning module, not a list of names, so
+    # every fixture the plugin defines is covered — including any its
+    # next release adds, wherever in the package it lands.
+    assert "__module__" in src and "_phcc.__name__" in src, (
+        "the fix must discriminate on the fixture's owning module "
+        "(fixturedef.func.__module__ vs _phcc.__name__)")
+    # The package, not the one module these fixtures happen to live in
+    # today: a fixture a later release moves to another module of the
+    # package is the plugin's fixture all the same. The package name
+    # must come from the imported plugin module, not from a hardcoded
+    # string a rename or a vendored copy leaves behind.
+    assert "startswith(_PHCC_PACKAGE" in src, (
+        "the fix must match the package prefix in the predicate, not "
+        "just name the package: matching only the module the fixtures "
+        "live in today is the narrower rule")
+    assert "pytest_homeassistant_custom_component" not in src, (
+        "the fix must derive the package name from the imported "
+        "plugin module instead of hardcoding it")
+    # Every scope, with no scope filter in the predicate at all: the
+    # third failed revision pruned only the plugin module's
+    # function-scoped autouse fixtures and measured 108 errors again,
+    # because the module- and session-scoped ones run the same
+    # plumbing around a static module and session. A higher-scoped
+    # fixture is set up on the first request that keeps it, and the
+    # only items that keep the plugin's are test_init.py's, so
+    # pruning them from a static item takes nothing away from them.
+    scope_reads = [probe for probe in (".scope", '"scope"', "'scope'")
+                   if probe in src]
+    assert not scope_reads, (
+        "the fix must prune the plugin's autouse fixtures at every "
+        "scope: fixturedef.scope == ... and getattr(fixturedef, "
+        "'scope') are the same function-only filter, written twice")
+    # Only the autouse ones, and never a name the item asked for: a
+    # fixture in the test's own signature or in an indirect parametrize
+    # is the test's choice, and pruning it leaves the argument in the
+    # signature, where pytest dies with a KeyError filling it.
+    assert "_autouse" in src, (
+        "the fix must prune only the plugin's autouse fixtures, not "
+        "the plain ones a static test requests by name")
+    assert "argnames" in src, (
+        "the fix must leave the names a static test asked for in its "
+        "closure: autouse-ness alone cannot tell an asked-for fixture "
+        "from one the plugin forced into the closure")
+    # The one exception, and the two mechanisms that measured still
+    # failing in the harness venv must not come back: redefining the
+    # plugin's autouse names as no-op fixtures (five names cannot
+    # cover a plugin that grows), and cutting the bodies from a
+    # pytest_fixture_setup hook (the request itself pulls in the
+    # rest of the per-test wiring).
+    assert "test_init.py" in src, (
+        "the fix must hand test_init.py the plugin's real bodies")
+    assert "@pytest.fixture" not in conftest_src, (
+        "the fix must not redefine the plugin's autouse fixture names "
+        "as no-ops: an earlier revision did, and the verifier run "
+        "measured it still failing")
+    assert "def pytest_fixture_setup" not in conftest_src, (
+        "cutting the fixture bodies from a pytest_fixture_setup hook "
+        "is the mechanism an earlier revision tried, and the verifier "
+        "run measured it still failing")

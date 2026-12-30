@@ -107,6 +107,22 @@ def test_manifest_version_matches_docs():  # verifier: guard-test
                 f"{match.group(0)}, but the manifest says {version}")
 
 
+def test_manifest_version_is_0_1_3():
+    """v0.1.3: the release carrying the HACS review fixes (masked API
+    key fields, clearable options fields). The release tag is this
+    with a leading v — docs/development.md states it both ways — and
+    test_manifest_version_matches_docs keeps README.md and every doc
+    in step."""
+    version = manifest()["version"]
+    assert version == "0.1.3", (
+        f"the manifest says {version}, not 0.1.3: HACS and the tag must "
+        "carry the version the review fixes shipped in")
+    doc = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
+    assert version in doc and ("v" + version) in doc, (
+        "docs/development.md must name the manifest version bare and as "
+        "the release tag")
+
+
 def test_translations_en_equals_strings():  # verifier: guard-test
     with open(PACKAGE / "strings.json", encoding="utf-8") as fh:
         strings = json.load(fh)

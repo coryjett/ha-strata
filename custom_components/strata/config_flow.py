@@ -10,12 +10,24 @@ default) or ``custom`` (any OpenAI-compatible base URL plus optional
 key, validated with ``list_models``) — then the model (from that
 endpoint's ``/v1/models``), an optional prompt, the Home Assistant
 LLM API, max tokens and temperature.
+
+Both API key fields are password selectors, so the key is masked in
+the form. The options flow's optional text fields carry their stored
+values as suggested values, never as schema defaults: the frontend
+submits an emptied optional field as absent, and voluptuous re-applies
+a default over an absent field — which would restore exactly the key
+or prompt the user just cleared.
 """
 
 import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
+from homeassistant.helpers.selector import (
+    TextSelector,
+    TextSelectorConfig,
+    TextSelectorType,
+)
 
 from .const import (
     CONF_API_KEY,
@@ -87,7 +99,9 @@ class StrataConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=vol.Schema({
                 vol.Required(CONF_URL, default=DEFAULT_URL): str,
-                vol.Optional(CONF_API_KEY): str,
+                # A password selector: the key is masked in the form.
+                vol.Optional(CONF_API_KEY): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)),
             }),
             errors=errors,
         )
@@ -174,11 +188,22 @@ class StrataOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="custom",
+            # suggested_value, not default: an emptied field arrives
+            # absent, and a default would be re-applied over that —
+            # restoring the key the user just cleared and sending it
+            # to the base URL they just changed.
             data_schema=vol.Schema({
-                vol.Required(CONF_CUSTOM_BASE_URL,
-                             default=self._custom_base_url): str,
-                vol.Optional(CONF_CUSTOM_API_KEY,
-                             default=self._custom_api_key or ""): str,
+                vol.Required(
+                    CONF_CUSTOM_BASE_URL,
+                    description={
+                        "suggested_value": self._custom_base_url},
+                ): str,
+                vol.Optional(
+                    CONF_CUSTOM_API_KEY,
+                    description={
+                        "suggested_value": self._custom_api_key or ""},
+                ): TextSelector(
+                    TextSelectorConfig(type=TextSelectorType.PASSWORD)),
             }),
             errors=errors,
             # hassfest keeps URLs out of the translation files, so the
@@ -231,8 +256,15 @@ class StrataOptionsFlow(OptionsFlow):
             return self.async_show_form(
                 step_id="assist",
                 data_schema=vol.Schema({
-                    vol.Optional(CONF_PROMPT,
-                                 default=options.get(CONF_PROMPT, "")): str,
+                    # suggested_value, not default: see the custom
+                    # step — an emptied prompt must clear, not
+                    # restore the stored one.
+                    vol.Optional(
+                        CONF_PROMPT,
+                        description={
+                            "suggested_value": options.get(CONF_PROMPT,
+                                                           "")},
+                    ): str,
                     vol.Required(
                         CONF_LLM_API,
                         default=options.get(CONF_LLM_API, LLM_API_ASSIST),
@@ -256,10 +288,19 @@ class StrataOptionsFlow(OptionsFlow):
         new_options[CONF_ASSIST_ENDPOINT] = self._endpoint
         if self._endpoint == ENDPOINT_CUSTOM:
             new_options[CONF_CUSTOM_BASE_URL] = self._custom_base_url
-            new_options[CONF_CUSTOM_API_KEY] = self._custom_api_key
+            if self._custom_api_key:
+                new_options[CONF_CUSTOM_API_KEY] = self._custom_api_key
+            else:
+                # The custom step cleared the key (its form left the
+                # field empty): it must not stay in the options, nor
+                # ride on to the base URL saved with it.
+                new_options.pop(CONF_CUSTOM_API_KEY, None)
         else:
             new_options.pop(CONF_CUSTOM_BASE_URL, None)
             new_options.pop(CONF_CUSTOM_API_KEY, None)
         new_options[CONF_MODEL] = self._model
+        # An emptied prompt arrives absent, like the emptied key: drop
+        # the stored one first, or the update below restores it.
+        new_options.pop(CONF_PROMPT, None)
         new_options.update(user_input)
         return self.async_create_entry(title="", data=new_options)
