@@ -8,8 +8,8 @@ commits that did not touch this repo), the suite on Python 3.14 with
 the harness pinned in requirements_test.txt, the root pytest.ini
 that puts the harness's async fixtures in pytest-asyncio's auto
 mode, and the tests/conftest.py that prunes the harness plugin's
-per-test fixtures out of the static half's fixture closures
-(test_tests_conftest_skips_the_harness_plugin_fixtures).
+autouse fixtures, at every scope, out of the static half's fixture
+closures (test_tests_conftest_skips_the_harness_plugin_fixtures).
 
 PyYAML is not an option: the dev install docs/development.md
 documents is plain pytest — no Home Assistant, and no PyYAML, which
@@ -338,17 +338,20 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
     threads and socket attempts, the UTC default timezone, HA's own
     globals — against machinery the static half of this suite never
     runs. In a harness venv that per-test wiring errored every static
-    test: the 2026-12-30 verifier runs measured 107 and then 108
-    errors, 0 failures, one per test outside test_init.py — the
-    second with every function-scoped fixture the plugin defines
+    test: the 2026-12-30 verifier runs measured 107, then 108 and
+    then 108 errors, 0 failures, one per test outside test_init.py —
+    the second with every function-scoped fixture the plugin defines
     already cut off at the body from a tryfirst pytest_fixture_setup
     hook, which is why cutting bodies is not enough: the request
-    itself pulls in the rest. tests/conftest.py must prune every
-    autouse function-scoped fixture the plugin module defines out of
-    each static item's fixture closure (names_closure), discriminating
-    on the fixture's owning module rather than a list of names, with
-    test_init.py — the one module that runs inside Home Assistant —
-    as the only exception."""
+    itself pulls in the rest; the third with the plugin module's
+    function-scoped autouse fixtures already pruned out of the
+    closures, which is why the module- and session-scoped ones have
+    to go too. tests/conftest.py must prune every autouse fixture the
+    plugin package defines, at any scope, out of each static item's
+    fixture closure (names_closure), discriminating on the fixture's
+    owning module rather than a list of names, with test_init.py —
+    the one module that runs inside Home Assistant — as the only
+    exception."""
     conftest_src = (ROOT / "tests" / "conftest.py").read_text(
         encoding="utf-8")
     tree = ast.parse(conftest_src)
@@ -384,16 +387,25 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
         "(names_closure), not just the fixture bodies")
     # The discriminator is the owning module, not a list of names, so
     # every fixture the plugin defines is covered — including any its
-    # next release adds.
+    # next release adds, wherever in the package it lands.
     assert "__module__" in src and "_phcc.__name__" in src, (
         "the fix must discriminate on the fixture's owning module "
         "(fixturedef.func.__module__ vs _phcc.__name__)")
-    # Session/module-scoped plugin fixtures stay: the first static
-    # item would otherwise cache their skip for the whole session and
-    # take that plumbing from test_init.py.
-    assert ("scope == 'function'" in src or 'scope == "function"' in src), (
-        "the fix must prune only function-scoped plugin fixtures; "
-        "session- and module-scoped ones are shared with test_init.py")
+    assert '_phcc.__name__ +' in src, (
+        "the fix must cover the whole plugin package, not only its "
+        "plugins module: a fixture the package defines in another of "
+        "its modules is the plugin's fixture all the same")
+    # Every scope, with no scope filter in the predicate at all: the
+    # third failed revision pruned only the plugin module's
+    # function-scoped autouse fixtures and measured 108 errors again,
+    # because the module- and session-scoped ones run the same
+    # plumbing around a static module and session. A higher-scoped
+    # fixture is set up on the first request that keeps it, and the
+    # only items that keep the plugin's are test_init.py's, so
+    # pruning them from a static item takes nothing away from them.
+    assert ".scope" not in src, (
+        "the fix must prune the plugin's autouse fixtures at every "
+        "scope, not only the function-scoped ones")
     # Only the autouse ones: a fixture a static test requests by name
     # is the test's own choice, and pruning it would silently strip
     # the test's argument.

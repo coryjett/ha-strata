@@ -13,12 +13,11 @@ the verbatim /metrics capture under fixtures/live/, and a /v1/models
 body naming the recorded model id.
 
 The harness plugin registers autouse fixtures for every test in the
-session; tests/conftest.py prunes every function-scoped fixture that
-module defines out of the other modules' fixture closures,
-everywhere except this file, to keep that wiring off the static half
-of the suite — so these four tests still run with the harness's real
-fixtures, ``hass`` and the autouse hygiene checks included. See the
-conftest docstring.
+session, at every scope; tests/conftest.py prunes all of them out of
+the other modules' fixture closures, everywhere except this file, to
+keep that wiring off the static half of the suite — so these four
+tests still run with the harness's real fixtures, ``hass`` and the
+autouse hygiene checks included. See the conftest docstring.
 
 CI installs the harness (tests.yml installs requirements_test.txt,
 which needs Python 3.14), so the tests run in full there. That venv
