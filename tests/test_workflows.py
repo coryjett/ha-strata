@@ -7,8 +7,8 @@ and pull request plus nightly (the catalog and the actions move under
 commits that did not touch this repo), the suite on Python 3.14 with
 the harness pinned in requirements_test.txt, the root pytest.ini
 that puts the harness's async fixtures in pytest-asyncio's auto
-mode, and the tests/conftest.py that short-circuits the harness
-plugin's per-test fixture setup for the static half of the suite
+mode, and the tests/conftest.py that prunes the harness plugin's
+per-test fixtures out of the static half's fixture closures
 (test_tests_conftest_skips_the_harness_plugin_fixtures).
 
 PyYAML is not an option: the dev install docs/development.md
@@ -332,22 +332,26 @@ def test_pytest_ini_gives_the_harness_asyncio_auto_mode():
 def test_tests_conftest_skips_the_harness_plugin_fixtures():
     """pytest-homeassistant-custom-component registers autouse fixtures
     (verify_cleanup, configure_event_loop, enable_event_loop_debug,
-    skip_stop_scripts, reset_globals, ...) for EVERY test in the
-    session, and they police Home Assistant test hygiene — lingering
-    HA tasks, timers, threads and socket attempts, the UTC default
-    timezone, HA's own globals — against machinery the static half
-    of this suite never runs. In a harness venv that per-test fixture
-    setup errored every static test: the 2026-12-30 verifier runs
-    measured 107 and then 108 errors, 0 failures, one per test
-    outside test_init.py — the second with five of the fixture names
-    already redefined as no-ops, which is why the fix is not a list
-    of names. tests/conftest.py must short-circuit the plugin's
-    function-scoped fixture setups from a tryfirst pytest_fixture_setup
-    hook, discriminating on the fixture's owning module, with
+    skip_stop_scripts, reset_globals, fail_on_log_exception,
+    disable_http_server, ...) for EVERY test in the session, and they
+    police Home Assistant test hygiene — lingering HA tasks, timers,
+    threads and socket attempts, the UTC default timezone, HA's own
+    globals — against machinery the static half of this suite never
+    runs. In a harness venv that per-test wiring errored every static
+    test: the 2026-12-30 verifier runs measured 107 and then 108
+    errors, 0 failures, one per test outside test_init.py — the
+    second with every function-scoped fixture the plugin defines
+    already cut off at the body from a tryfirst pytest_fixture_setup
+    hook, which is why cutting bodies is not enough: the request
+    itself pulls in the rest. tests/conftest.py must prune every
+    function-scoped fixture the plugin module defines out of each
+    static item's fixture closure (names_closure), discriminating on
+    the fixture's owning module rather than a list of names, with
     test_init.py — the one module that runs inside Home Assistant —
     as the only exception."""
-    tree = ast.parse(
-        (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"))
+    conftest_src = (ROOT / "tests" / "conftest.py").read_text(
+        encoding="utf-8")
+    tree = ast.parse(conftest_src)
 
     # The guard: `if _phcc is not None:` — the block only exists in a
     # venv that imported the harness plugin.
@@ -357,51 +361,52 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
                and isinstance(node.test.left, ast.Name)
                and node.test.left.id == "_phcc"]
     assert guarded, (
-        "tests/conftest.py must skip the plugin's fixtures only when "
+        "tests/conftest.py must prune the plugin's fixtures only when "
         "the harness plugin was imported (if _phcc is not None:)")
 
-    # A tryfirst firstresult hook: the conftest runs before the
-    # plugin's own pytest_fixture_setup and its return ends the
-    # chain, so the fixture body never runs.
+    # The pruning runs from a collection hook: a fixture an item
+    # never names is a fixture never set up, never torn down, and
+    # never wrapped in the event-loop machinery the request drags in.
     hooks = [sub for node in guarded
              for sub in ast.walk(node)
              if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef))
-             and sub.name == "pytest_fixture_setup"]
+             and sub.name == "pytest_collection_modifyitems"]
     assert hooks, (
-        "tests/conftest.py must cut the plugin's fixture setup from a "
-        "pytest_fixture_setup hook")
-    for node in hooks:
-        tryfirst = any(
-            isinstance(d, ast.Call)
-            and isinstance(d.func, ast.Attribute)
-            and d.func.attr == "hookimpl"
-            and any(k.arg == "tryfirst"
-                    and isinstance(k.value, ast.Constant)
-                    and k.value.value is True for k in d.keywords)
-            for d in node.decorator_list)
-        assert tryfirst, (
-            "pytest_fixture_setup must be @pytest.hookimpl(tryfirst=True): "
-            "a firstresult hook only short-circuits the plugin if it runs "
-            "first")
+        "tests/conftest.py must drop the plugin's per-test fixtures "
+        "from a pytest_collection_modifyitems hook")
+    src = "\n".join(ast.unparse(node) for node in guarded)
 
-    body = hooks[0]
-    src = ast.unparse(body)
+    # names_closure is the very list item.fixturenames aliases, and
+    # slice-assigning it is how pytest's own prune_dependency_tree
+    # reduces a closure — the pruned names are never requested.
+    assert "names_closure" in src, (
+        "the fix must prune the item's fixture closure "
+        "(names_closure), not just the fixture bodies")
     # The discriminator is the owning module, not a list of names, so
     # every fixture the plugin defines is covered — including any its
     # next release adds.
     assert "__module__" in src and "_phcc.__name__" in src, (
-        "the hook must discriminate on the fixture's owning module "
+        "the fix must discriminate on the fixture's owning module "
         "(fixturedef.func.__module__ vs _phcc.__name__)")
     # Session/module-scoped plugin fixtures stay: the first static
     # item would otherwise cache their skip for the whole session and
     # take that plumbing from test_init.py.
-    assert 'scope != "function"' in src or "scope != 'function'" in src, (
-        "the hook must skip only function-scoped plugin fixtures; "
-        "session-scoped ones are shared with test_init.py")
-    # The one exception, and the cached-result shape that makes the
-    # short-circuit a completed setup rather than a lookup failure.
+    assert ("scope == 'function'" in src or 'scope == "function"' in src), (
+        "the fix must prune only function-scoped plugin fixtures; "
+        "session- and module-scoped ones are shared with test_init.py")
+    # The one exception, and the two mechanisms that measured still
+    # failing in the harness venv must not come back: redefining the
+    # plugin's autouse names as no-op fixtures (five names cannot
+    # cover a plugin that grows), and cutting the bodies from a
+    # pytest_fixture_setup hook (the request itself pulls in the
+    # rest of the per-test wiring).
     assert "test_init.py" in src, (
-        "the hook must hand test_init.py the plugin's real bodies")
-    assert "cached_result" in src, (
-        "the hook must leave behind fixturedef.cached_result, or "
-        "getfixturevalue reports the value unavailable")
+        "the fix must hand test_init.py the plugin's real bodies")
+    assert "@pytest.fixture" not in conftest_src, (
+        "the fix must not redefine the plugin's autouse fixture names "
+        "as no-ops: an earlier revision did, and the verifier run "
+        "measured it still failing")
+    assert "def pytest_fixture_setup" not in conftest_src, (
+        "cutting the fixture bodies from a pytest_fixture_setup hook "
+        "is the mechanism an earlier revision tried, and the verifier "
+        "run measured it still failing")

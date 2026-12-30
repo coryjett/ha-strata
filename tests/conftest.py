@@ -45,44 +45,57 @@ where the release installs one — keeps it: the try below is a no-op
 there. A bare venv has neither, and test_init.py's skipif skips the
 tests that would need the alias.
 
-The block at the bottom refuses to set up the harness plugin's
-fixtures for the static half of the suite. phcc registers autouse
-fixtures for EVERY test in the session — verify_cleanup,
-configure_event_loop, enable_event_loop_debug, skip_stop_scripts,
-reset_globals and the rest — and they police Home Assistant test
-hygiene: lingering HA tasks, timers, threads and socket attempts,
-the UTC default timezone, respx routes, script stop-handles, HA's
-own globals. They assume the test ran inside that machinery. The
-static checks deliberately never touch Home Assistant, and with the
-plugin loaded its per-test fixture setup errored the whole static
-half: the 2026-12-30 verifier runs measured 107 and then 108 errors,
-0 failures, one per test outside test_init.py — the second of those
-with five of the plugin's autouse fixture names already redefined
-as no-ops one scope closer than the plugin, which is what an earlier
-revision of this block did. What still errored then shows the fix
-cannot be a hand-picked list of names, so the discriminator is the
-fixture's owning module: pytest_fixture_setup is a firstresult hook,
-conftests are registered after plugins, and for every
-function-scoped fixture the plugin module defines the hook leaves
-behind the cached-result shape and returns, short-circuiting the
-real body — everywhere but test_init.py, the one module that runs
-inside Home Assistant. The plugin's session- and module-scoped
-fixtures are left alone: they are global plumbing (bcrypt rounds,
-network and translation mocks, gc stops), they assert nothing about
-a test, and the first static item would otherwise cache their skip
-for the whole session and take that plumbing from test_init.py too.
-The plugin's pytest_runtest_setup hook (it disables sockets and
-rewires freezegun before each test) likewise still runs for the
-static tests: it patches global plumbing, asserts nothing about the
-test, and the pinned release's body cannot fail a test that opens no
-socket and never freezes time. A venv without the harness defines
-none of this: there is no plugin to skip, and the static tests run
-exactly as before.
+The block at the bottom keeps the harness plugin's per-test fixtures
+off the static half of the suite. phcc registers autouse fixtures for
+EVERY test in the session — verify_cleanup, configure_event_loop,
+enable_event_loop_debug, skip_stop_scripts, reset_globals,
+fail_on_log_exception, disable_http_server and the two
+expected_lingering_* flags — and they police Home Assistant test
+hygiene: lingering HA tasks, timers, threads and socket attempts, the
+UTC default timezone, respx routes, script stop-handles, HA's own
+globals. They assume the test ran inside that machinery. The static
+checks deliberately never touch Home Assistant, and with the plugin
+loaded its per-test fixture wiring errored the whole static half:
+the 2026-12-30 verifier runs measured 107 and then 108 errors, 0
+failures, one per test outside test_init.py. Two earlier revisions
+of this block failed, and what they left running is what the fix
+must remove. Redefining five of the plugin's autouse names as no-ops
+still errored every static test: the pinned release registers more
+than five. And short-circuiting every function-scoped fixture the
+plugin module defines from a tryfirst pytest_fixture_setup hook —
+cutting the body, leaving the cached-result shape, registering no
+teardown — still errored every static test: cutting the body is not
+the whole of the per-test wiring, because the request itself pulls
+in the rest (pytest-asyncio's wrapper around the plugin's async
+fixtures builds a fresh asyncio.Runner around every test that
+requests one, before any pytest_fixture_setup hook runs; the sync
+fixtures marked through pytest_asyncio.fixture are wrapped the same
+way). What the static items must not do is request those fixtures at
+all, so pytest_collection_modifyitems prunes them out of each static
+item's fixture closure — the same in-place names_closure reduction
+pytest itself does in prune_dependency_tree — and item.fixturenames
+is that same list, so the pruned fixtures are never set up, never
+torn down, and no runner is built around the test. The discriminator
+is the fixture's owning module, not a list of names: every
+function-scoped fixture the plugin module defines is covered,
+including any its next release adds. test_init.py, the one module
+that runs inside Home Assistant, is the only exception and keeps
+the plugin's real bodies, the hygiene fixtures and the
+event-loop plumbing included. The plugin's session- and
+module-scoped fixtures are left for every module: they are global
+plumbing (bcrypt rounds, network and translation mocks, gc stops),
+they assert nothing about a test, and the first static item would
+otherwise cache their skip for the whole session and take that
+plumbing from test_init.py too. The plugin's pytest_runtest_setup
+hook (it disables sockets and rewires freezegun before each test)
+likewise still runs for the static tests: it patches global
+plumbing, asserts nothing about the test, and the pinned release's
+body cannot fail a test that opens no socket and never freezes time.
+A venv without the harness defines none of this: there is no plugin
+to prune, and the static tests run exactly as before.
 """
 
 import sys
-
-import pytest
 
 try:
     from pytest_homeassistant_custom_component import plugins as _phcc
@@ -106,36 +119,52 @@ except ImportError:
     except ImportError:
         pass
 
-# Refuse to set up the harness plugin's fixtures for the static
-# modules (see the docstring). pytest_fixture_setup is a firstresult
-# hook and conftests are registered after plugins, so this runs
-# before the plugin's own setup: leaving behind the cached-result
-# shape and returning a value short-circuits the real setup, so the
-# fixture body never runs and its teardown is never registered. The
-# discriminator is the owning module, not a list of names — every
+# Keep the harness plugin's per-test fixtures out of the static
+# modules' fixture closures (see the docstring). A static item that
+# does not name a fixture never sets it up, never tears it down, and
+# — unlike cutting the body from a pytest_fixture_setup hook — never
+# pulls in the wrapper machinery that hangs off the request itself.
+# The discriminator is the owning module, not a list of names: every
 # function-scoped fixture the plugin defines is covered, including
 # any its next release adds. test_init.py, the one module that runs
-# inside Home Assistant, gets the real bodies untouched.
+# inside Home Assistant, gets the plugin's real bodies untouched.
 if _phcc is not None:
-    _NOT_SET_UP = object()
 
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_fixture_setup(fixturedef, request):
-        if getattr(fixturedef.func, "__module__", None) != _phcc.__name__:
-            return None
-        # Only the function-scoped ones police a single test. The
-        # session- and module-scoped plugin fixtures are global
-        # plumbing — bcrypt rounds, network and translation mocks,
-        # gc stops — they assert nothing about a test, and the first
-        # static item would otherwise cache their skip for the whole
-        # session, taking that plumbing from test_init.py too.
-        if fixturedef.scope != "function":
-            return None
-        if request.node.path.name == "test_init.py":
-            return None
-        # The shape FixtureDef.execute leaves behind: (value, cache
-        # index, no-exception). getfixturevalue reads it back and
-        # hands out the value; no finalizer was added, so there is
-        # no teardown to skip.
-        fixturedef.cached_result = (_NOT_SET_UP, 0, None)
-        return _NOT_SET_UP
+    def _plugin_policed(name, fixtureinfo):
+        """True if `name` resolves, for this item's fixtureinfo, to a
+        function-scoped fixture defined by the harness plugin. The
+        last entry of name2fixturedefs is the one that wins for the
+        item; only function-scoped fixtures police a single test —
+        the session- and module-scoped ones are global plumbing
+        shared with test_init.py and stay."""
+        fixturedefs = fixtureinfo.name2fixturedefs.get(name)
+        if not fixturedefs:
+            return False
+        fixturedef = fixturedefs[-1]
+        return (
+            getattr(fixturedef.func, "__module__", None) == _phcc.__name__
+            and fixturedef.scope == "function"
+        )
+
+    def pytest_collection_modifyitems(items):
+        for item in items:
+            if getattr(item, "path", None) is None:
+                continue
+            if item.path.name == "test_init.py":
+                continue
+            fixtureinfo = getattr(item, "_fixtureinfo", None)
+            if fixtureinfo is None:
+                continue
+            policed = {name for name in fixtureinfo.names_closure
+                       if _plugin_policed(name, fixtureinfo)}
+            if policed:
+                # names_closure is the very list item.fixturenames
+                # aliases, and slice-assigning it is how pytest's own
+                # prune_dependency_tree reduces a closure: the pruned
+                # names are never requested, so their bodies, their
+                # teardowns and the event-loop runner pytest-asyncio
+                # wraps around async-fixture requests never run.
+                fixtureinfo.names_closure[:] = [
+                    name for name in fixtureinfo.names_closure
+                    if name not in policed
+                ]
