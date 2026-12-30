@@ -8,8 +8,8 @@ commits that did not touch this repo), the suite on Python 3.14 with
 the harness pinned in requirements_test.txt, the root pytest.ini
 that puts the harness's async fixtures in pytest-asyncio's auto
 mode, and the tests/conftest.py that shadows the harness's per-test
-autouse fixtures for the static half of the suite (test_tests_conftest_
-shadows_the_harness_autouse_fixtures).
+autouse fixtures for the static half of the suite
+(test_tests_conftest_shadows_the_harness_autouse_fixtures).
 
 PyYAML is not an option: the dev install docs/development.md
 documents is plain pytest — no Home Assistant, and no PyYAML, which
