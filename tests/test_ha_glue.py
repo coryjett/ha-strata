@@ -3,14 +3,19 @@
 The custom_components/strata/ package imports homeassistant, and these
 checks never import it — CI installs the harness, and test_init.py
 runs the package inside a real Home Assistant under it, but these
-checks stay static — so they cover what is checkable without it: the
-manifest's keys, that every .py parses, that strings.json and
-translations/en.json parse and carry the config-flow errors and a name
-for every sensor description, that const.DOMAIN is the manifest domain,
-that the options flow names both Assist endpoint choices, that every
-BinarySensorDeviceClass, SensorDeviceClass, SensorStateClass,
-EntityCategory and unit name the platforms use is one Home Assistant
-has, and that the per-GPU entity plan follows the GPU list.
+checks never import it: they stay static, or — where behaviour is the
+point — run the shipped functions with stubbed Home Assistant
+plumbing, the pattern test_model_default.py shares. They cover what
+is checkable without it: the manifest's keys, that every .py parses,
+that strings.json and translations/en.json parse and carry the
+config-flow errors and a name for every sensor description, that
+const.DOMAIN is the manifest domain, that the options flow names both
+Assist endpoint choices, that both API key fields are password
+selectors and an emptied options field clears instead of restoring
+what is stored, that every BinarySensorDeviceClass, SensorDeviceClass,
+SensorStateClass, EntityCategory and unit name the platforms use is
+one Home Assistant has, and that the per-GPU entity plan follows the
+GPU list.
 
 They also check the conversation platform against the Home Assistant
 API it is written for (fixtures/ha/: names recorded from upstream at
@@ -26,6 +31,7 @@ never answers.
 """
 
 import ast
+import asyncio
 import json
 import pathlib
 import re
@@ -195,6 +201,294 @@ def test_options_flow_names_both_endpoint_choices():
 
     selector = read_json("strings.json")["selector"]
     assert set(selector["assist_endpoint"]["options"]) == {"strata", "custom"}
+
+
+# --- the flow masks its keys, and an emptied field clears -------------
+
+_MISSING = object()
+
+
+def const_values():
+    """const.py's scalars, read from the file: the flow steps extracted
+    below look these names up in their exec namespace, and the
+    assertions use the values the integration ships with."""
+    tree = ast.parse((PACKAGE / "const.py").read_text(encoding="utf-8"))
+    values = {}
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign)
+                and isinstance(node.targets[0], ast.Name)):
+            continue
+        name = node.targets[0].id
+        value = node.value
+        if isinstance(value, ast.Constant):
+            values[name] = value.value
+        elif isinstance(value, ast.List) and all(
+                isinstance(element, ast.Name) for element in value.elts):
+            values[name] = [values[element.id] for element in value.elts]
+    return values
+
+
+CONST = const_values()
+
+
+def extract(module, kind, name):
+    """The source of one def of `kind` named `name` in a package
+    module, exactly as shipped — the pattern test_model_default.py
+    uses to run shipped flow code without Home Assistant."""
+    source = (PACKAGE / module).read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, kind) and node.name == name:
+            return ast.get_source_segment(source, node)
+    raise AssertionError(f"{module} has no {kind.__name__} {name}")
+
+
+class _TextSelectorType:
+    """Stub of homeassistant.helpers.selector.TextSelectorType."""
+
+    TEXT = "text"
+    PASSWORD = "password"
+
+
+class _TextSelectorConfig:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+class _TextSelector:
+    def __init__(self, config):
+        self.config = config
+
+
+class _Required:
+    """Stub of vol.Required / vol.Optional: records what the step
+    asked for, so the schema stub below can model what the flow
+    manager hands the step back as user_input."""
+
+    required = True
+
+    def __init__(self, name, default=_MISSING, description=None):
+        self.name = name
+        self.default = default
+        self.description = description
+
+
+class _Optional(_Required):
+    required = False
+
+
+class _Schema:
+    """Stub of vol.Schema. `submit` is the flow manager's pass over
+    the form's answer: the frontend submits an optional text field the
+    user left empty as absent, and voluptuous re-applies a `default=`
+    over an absent field — restoring exactly what the user cleared —
+    while a `suggested_value` was only ever shown in the form."""
+
+    def __init__(self, schema):
+        self.schema = schema
+
+    def submit(self, form):
+        answer = {}
+        for field, _validator in self.schema.items():
+            if field.name in form:
+                answer[field.name] = form[field.name]
+            elif field.required:
+                raise AssertionError(
+                    f"{field.name} is required but the form did not send it")
+            elif field.default is not _MISSING:
+                answer[field.name] = field.default
+        return answer
+
+
+class _Vol:
+    Schema = _Schema
+    Required = _Required
+    Optional = _Optional
+
+    @staticmethod
+    def All(*validators):
+        return validators
+
+    @staticmethod
+    def Coerce(target):
+        return target
+
+    @staticmethod
+    def Range(**limits):
+        return None
+
+    @staticmethod
+    def In(choices):
+        return choices
+
+
+def flow_namespace(extra):
+    """The names the extracted config_flow.py steps look up: the
+    shipped constants, stubs for the schema helpers, the selectors and
+    the client seams, plus whatever the calling test adds (its
+    list_models stub, say). The three form steps are exec'd as
+    shipped; the flow object and the rest of the plumbing are the
+    test's."""
+    namespace = dict(
+        CONST,
+        vol=_Vol,
+        TextSelector=_TextSelector,
+        TextSelectorConfig=_TextSelectorConfig,
+        TextSelectorType=_TextSelectorType,
+        get_health=lambda *args: {},
+        UrllibSession=lambda: None,
+        AuthError=type("AuthError", (Exception,), {}),
+        ConnectError=type("ConnectError", (Exception,), {}),
+    )
+    namespace.update(extra)
+    for step in ("async_step_user", "async_step_custom", "async_step_assist"):
+        source = extract("config_flow.py", ast.AsyncFunctionDef, step)
+        exec(compile(source, f"<config_flow.py {step}>", "exec"), namespace)
+    return namespace
+
+
+def test_api_key_fields_are_password_selectors_and_never_prefilled():
+    """The HACS review: an API key field is a TextSelector of type
+    PASSWORD, so the form masks the key, and the custom step must not
+    carry the stored key as a schema default — a default is re-applied
+    over an emptied field, so the key would come back on every submit
+    and ride along to a base URL the user just changed."""
+    stored_key = "sk-" + "stored" + "-4f9c"
+
+    forms = {}
+
+    class _Flow:
+        # With no user_input neither step reaches hass or the entry;
+        # the custom step reads only these two attributes to build
+        # its suggested values.
+        _custom_base_url = "https://llm.example.test/v1"
+        _custom_api_key = stored_key
+
+        def async_show_form(self, **kwargs):
+            forms[kwargs["step_id"]] = kwargs
+            return {"type": "form", **kwargs}
+
+    namespace = flow_namespace({})
+    asyncio.run(namespace["async_step_user"](_Flow(), None))
+    asyncio.run(namespace["async_step_custom"](_Flow(), None))
+
+    fields = {}
+    for step in ("user", "custom"):
+        for field, validator in forms[step]["data_schema"].schema.items():
+            fields[(step, field.name)] = (field, validator)
+
+    for step, key in (("user", CONST["CONF_API_KEY"]),
+                      ("custom", CONST["CONF_CUSTOM_API_KEY"])):
+        assert (step, key) in fields, f"the {step} step has no {key} field"
+        field, validator = fields[(step, key)]
+        assert isinstance(validator, _TextSelector), (
+            f"the {step} step's {key} is not a TextSelector: the form "
+            "would show the key in the clear")
+        assert validator.config.kwargs.get("type") is (
+            _TextSelectorType.PASSWORD), (
+            f"the {step} step's {key} TextSelector is not type PASSWORD")
+        assert field.default is _MISSING, (
+            f"the {step} step still carries {key} as a schema default: "
+            "an emptied key field would come back prefilled")
+
+
+def test_emptied_options_fields_are_cleared_not_restored():
+    """From options holding a custom key and a prompt: submitting the
+    custom step with the key emptied validates the new base URL
+    without the stored key and saves options with no custom key, and
+    submitting the assist step with the prompt emptied saves options
+    with no prompt. The frontend submits an emptied optional field as
+    absent — _Schema.submit models what the flow manager then hands
+    the step, defaults and all."""
+    stored_key = "sk-" + "stored" + "-4f9c"
+    stored_prompt = "Answer briefly."
+    old_url = "https://old.example.test/v1"
+    new_url = "https://new.example.test/v1"
+
+    class _Entry:
+        def __init__(self):
+            self.data = {CONST["CONF_URL"]: "http://strata.test:8080",
+                         CONST["CONF_API_KEY"]: None}
+            self.options = {
+                CONST["CONF_ASSIST_ENDPOINT"]: CONST["ENDPOINT_CUSTOM"],
+                CONST["CONF_CUSTOM_BASE_URL"]: old_url,
+                CONST["CONF_CUSTOM_API_KEY"]: stored_key,
+                CONST["CONF_PROMPT"]: stored_prompt,
+                CONST["CONF_MODEL"]: "m1",
+            }
+
+    class _FlowHass:
+        async def async_add_executor_job(self, func, *args):
+            return func(*args)
+
+    listed = []
+
+    def fake_list_models(base, session, key):
+        listed.append((base, key))
+        return ["m1"]
+
+    forms = {}
+    entry = _Entry()
+
+    class _Flow:
+        hass = _FlowHass()
+
+        def __init__(self):
+            self._entry = entry
+            self._endpoint = CONST["ENDPOINT_CUSTOM"]
+            self._poll_interval = 15
+            self._model = "m1"
+            self._custom_base_url = old_url
+            self._custom_api_key = stored_key
+            self._models = []
+            self.saved = None
+
+        def async_show_form(self, **kwargs):
+            forms[kwargs["step_id"]] = kwargs
+            return {"type": "form", **kwargs}
+
+        async def async_step_model(self):
+            # The custom step hands over to the model step; what this
+            # test pins is what the custom step validated and what the
+            # assist step saved.
+            return {"type": "next", "step": "model"}
+
+        def async_create_entry(self, *, title, data):
+            self.saved = data
+            return {"type": "create_entry", "data": data}
+
+    namespace = flow_namespace({"list_models": fake_list_models})
+    flow = _Flow()
+
+    asyncio.run(namespace["async_step_custom"](flow, None))
+    # The user changes the base URL and empties the key field: the
+    # emptied optional field arrives absent.
+    answer = forms["custom"]["data_schema"].submit(
+        {CONST["CONF_CUSTOM_BASE_URL"]: new_url})
+    asyncio.run(namespace["async_step_custom"](flow, answer))
+    assert listed == [(new_url, None)], (
+        f"the custom step validated {listed}: the emptied key must "
+        f"validate {new_url!r} with no key, not the stored one")
+
+    asyncio.run(namespace["async_step_assist"](flow, None))
+    # The prompt emptied the same way; the required fields as typed.
+    answer = forms["assist"]["data_schema"].submit({
+        CONST["CONF_LLM_API"]: CONST["LLM_API_ASSIST"],
+        CONST["CONF_MAX_TOKENS"]: 256,
+        CONST["CONF_TEMPERATURE"]: 0.5,
+    })
+    asyncio.run(namespace["async_step_assist"](flow, answer))
+
+    saved = flow.saved
+    assert saved is not None, "the assist step never saved the options"
+    assert CONST["CONF_CUSTOM_API_KEY"] not in saved, (
+        "the emptied custom key is still in the saved options")
+    assert CONST["CONF_PROMPT"] not in saved, (
+        "the emptied prompt is still in the saved options")
+    # What the user did set survives.
+    assert saved[CONST["CONF_CUSTOM_BASE_URL"]] == new_url
+    assert saved[CONST["CONF_ASSIST_ENDPOINT"]] == CONST["ENDPOINT_CUSTOM"]
+    assert saved[CONST["CONF_MODEL"]] == "m1"
+    assert saved[CONST["CONF_LLM_API"]] == CONST["LLM_API_ASSIST"]
 
 
 def test_conversation_round_cap_is_ten():
