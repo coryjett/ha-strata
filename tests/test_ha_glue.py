@@ -2,11 +2,11 @@
 
 The custom_components/strata/ package imports homeassistant, and these
 checks never import it — CI installs the harness, and test_init.py
-runs the package inside a real Home Assistant under it, but these
-checks never import it: they stay static, or — where behaviour is the
-point — run the shipped functions with stubbed Home Assistant
-plumbing, the pattern test_model_default.py shares. They cover what
-is checkable without it: the manifest's keys, that every .py parses,
+runs the package inside a real Home Assistant under it. They stay
+static, or — where behaviour is the point — run the shipped functions
+with stubbed Home Assistant plumbing, the pattern
+test_model_default.py shares. They cover what is checkable without
+it: the manifest's keys, that every .py parses,
 that strings.json and translations/en.json parse and carry the
 config-flow errors and a name for every sensor description, that
 const.DOMAIN is the manifest domain, that the options flow names both
