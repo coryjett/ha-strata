@@ -118,8 +118,8 @@ def test_manifest_version_is_0_1_3():
         f"the manifest says {version}, not 0.1.3: HACS and the tag must "
         "carry the version the review fixes shipped in")
     doc = (ROOT / "docs" / "development.md").read_text(encoding="utf-8")
-    assert "0.1.3" in doc and "v0.1.3" in doc, (
-        "docs/development.md must name the current version bare and as "
+    assert version in doc and ("v" + version) in doc, (
+        "docs/development.md must name the manifest version bare and as "
         "the release tag")
 
 

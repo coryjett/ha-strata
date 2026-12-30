@@ -390,6 +390,19 @@ def test_api_key_fields_are_password_selectors_and_never_prefilled():
             f"the {step} step still carries {key} as a schema default: "
             "an emptied key field would come back prefilled")
 
+    # The companion field shows the same half of the fix: the stored
+    # base URL is still prefilled, but as a suggested_value the form
+    # displays — never as a schema default the flow re-applies over an
+    # emptied field.
+    url_field, _url_validator = fields[
+        ("custom", CONST["CONF_CUSTOM_BASE_URL"])]
+    assert url_field.default is _MISSING, (
+        "the custom step carries the base URL as a schema default")
+    assert url_field.description == {
+        "suggested_value": "https://llm.example.test/v1"}, (
+        "the custom step must suggest the stored base URL through "
+        "description=, not default it")
+
 
 def test_emptied_options_fields_are_cleared_not_restored():
     """From options holding a custom key and a prompt: submitting the
@@ -488,7 +501,11 @@ def test_emptied_options_fields_are_cleared_not_restored():
     assert saved[CONST["CONF_CUSTOM_BASE_URL"]] == new_url
     assert saved[CONST["CONF_ASSIST_ENDPOINT"]] == CONST["ENDPOINT_CUSTOM"]
     assert saved[CONST["CONF_MODEL"]] == "m1"
+    # The assist step's three required fields, exactly as typed: the
+    # popped prompt must not take the values the user set with it.
     assert saved[CONST["CONF_LLM_API"]] == CONST["LLM_API_ASSIST"]
+    assert saved[CONST["CONF_MAX_TOKENS"]] == 256
+    assert saved[CONST["CONF_TEMPERATURE"]] == 0.5
 
 
 def test_conversation_round_cap_is_ten():
