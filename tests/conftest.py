@@ -54,10 +54,11 @@ socket attempts, the UTC default timezone, respx routes, script
 stop-handles, HA's own globals. They assume the test ran inside
 that machinery. The static half of this suite deliberately never
 touches Home Assistant, and under a harness venv those fixtures
-run against tests that have nothing to police — verify_cleanup in
-particular reaches for an event loop and HA state that a plain
-sync test never had — and errors the whole half out (the 2026-12-30
-verifier run: 107 errors, 0 failures, one per static test). So the
+run against tests that have nothing to police — verify_cleanup
+reaches for an event loop and Home Assistant state, and its
+assertions are about HA machinery a static test never runs — and
+the whole half errored (the 2026-12-30 verifier run: 107 errors,
+0 failures, one per test outside test_init.py). So the
 names are redefined here, one scope closer than the plugin: every
 test module under tests/ gets the no-op, and test_init.py — the
 only module that runs inside Home Assistant — gets the plugin's
