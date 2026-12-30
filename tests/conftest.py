@@ -44,16 +44,40 @@ provides voluptuous — real, or Home Assistant's own compat alias
 where the release installs one — keeps it: the try below is a no-op
 there. A bare venv has neither, and test_init.py's skipif skips the
 tests that would need the alias.
+
+The block at the bottom shadows the harness's per-test autouse
+fixtures. phcc registers verify_cleanup, configure_event_loop,
+enable_event_loop_debug, skip_stop_scripts and reset_globals as
+autouse for EVERY test in the session, and they police Home
+Assistant test hygiene: lingering HA tasks, timers, threads and
+socket attempts, the UTC default timezone, respx routes, script
+stop-handles, HA's own globals. They assume the test ran inside
+that machinery. The static half of this suite deliberately never
+touches Home Assistant, and under a harness venv those fixtures
+run against tests that have nothing to police — verify_cleanup in
+particular reaches for an event loop and HA state that a plain
+sync test never had — and errors the whole half out (the 2026-12-30
+verifier run: 107 errors, 0 failures, one per static test). So the
+names are redefined here, one scope closer than the plugin: every
+test module under tests/ gets the no-op, and test_init.py — the
+only module that runs inside Home Assistant — gets the plugin's
+real fixture bodies handed back untouched, called with the same
+fixture arguments pytest would pass them. A venv without the
+harness defines none of this: the plugin registered nothing to
+shadow, and the static tests run exactly as before.
 """
 
 import sys
 
+import pytest
+
 try:
+    from pytest_homeassistant_custom_component import plugins as _phcc
     from pytest_homeassistant_custom_component.plugins import (  # noqa: F401
         enable_custom_integrations,
     )
 except ImportError:
-    pass
+    _phcc = None
 
 # Alias probatio under the voluptuous name when nothing else
 # provides it (see the docstring): a conftest runs before any test
@@ -68,3 +92,61 @@ except ImportError:
         sys.modules["voluptuous"] = probatio
     except ImportError:
         pass
+
+# Shadow the harness's per-test autouse fixtures (see the docstring):
+# a no-op for the static modules, the plugin's real body for
+# test_init.py. The plugin's attribute is a FixtureFunctionDefinition,
+# not the function itself — calling it raises by design — so the
+# undecorated function is reached the way pytest itself reaches it:
+# _get_wrapped_function() (9.0.3, the release the harness pins, and
+# 9.2.0 both have it; .func is the name newer releases give it).
+# Invoking that body with the same fixture arguments the plugin's
+# version requested reproduces the original setup/teardown exactly,
+# for the one module that runs inside Home Assistant.
+if _phcc is not None:
+
+    def _fixture_body(fixturedef):
+        body = getattr(fixturedef, "func", None)
+        if body is not None:
+            return body
+        get_wrapped = getattr(fixturedef, "_get_wrapped_function", None)
+        if get_wrapped is not None:
+            return get_wrapped()
+        return fixturedef._fixture_function
+
+    def _runs_inside_home_assistant(request):
+        return request.node.path.name == "test_init.py"
+
+    @pytest.fixture(autouse=True)
+    def verify_cleanup(request):
+        if _runs_inside_home_assistant(request):
+            yield from _fixture_body(_phcc.verify_cleanup)(
+                request.getfixturevalue("expected_lingering_tasks"),
+                request.getfixturevalue("expected_lingering_timers"),
+            )
+            return
+        yield
+
+    @pytest.fixture(autouse=True)
+    def skip_stop_scripts(request):
+        if _runs_inside_home_assistant(request):
+            yield from _fixture_body(_phcc.skip_stop_scripts)(
+                request.getfixturevalue("wait_for_stop_scripts_after_shutdown"),
+            )
+            return
+        yield
+
+    @pytest.fixture(autouse=True)
+    def reset_globals(request):
+        if _runs_inside_home_assistant(request):
+            _fixture_body(_phcc.reset_globals)()
+
+    @pytest.fixture(autouse=True)
+    async def configure_event_loop(request):
+        if _runs_inside_home_assistant(request):
+            await _fixture_body(_phcc.configure_event_loop)()
+
+    @pytest.fixture(autouse=True)
+    async def enable_event_loop_debug(request):
+        if _runs_inside_home_assistant(request):
+            await _fixture_body(_phcc.enable_event_loop_debug)()

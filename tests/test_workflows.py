@@ -5,8 +5,11 @@ the pipelines have: both files must parse and carry the pieces the
 pipelines are made of — HACS validation and hassfest on every push
 and pull request plus nightly (the catalog and the actions move under
 commits that did not touch this repo), the suite on Python 3.14 with
-the harness pinned in requirements_test.txt, and the root pytest.ini
-that puts the harness's async fixtures in pytest-asyncio's auto mode.
+the harness pinned in requirements_test.txt, the root pytest.ini
+that puts the harness's async fixtures in pytest-asyncio's auto
+mode, and the tests/conftest.py that shadows the harness's per-test
+autouse fixtures for the static half of the suite (test_tests_conftest_
+shadows_the_harness_autouse_fixtures).
 
 PyYAML is not an option: the dev install docs/development.md
 documents is plain pytest — no Home Assistant, and no PyYAML, which
@@ -19,6 +22,7 @@ quoted or bare scalars. test_the_parser_reads_the_workflow_subset
 keeps that reader honest.
 """
 
+import ast
 import configparser
 import pathlib
 
@@ -323,3 +327,66 @@ def test_pytest_ini_gives_the_harness_asyncio_auto_mode():
     assert options["asyncio_default_fixture_loop_scope"] == "function", (
         "asyncio_default_fixture_loop_scope = function: one fresh event "
         "loop per test, which is what the harness expects")
+
+
+def test_tests_conftest_shadows_the_harness_autouse_fixtures():
+    """pytest-homeassistant-custom-component registers verify_cleanup,
+    configure_event_loop, enable_event_loop_debug, skip_stop_scripts
+    and reset_globals as autouse for EVERY test in the session, and
+    they police Home Assistant test hygiene — lingering HA tasks,
+    timers, threads and socket attempts, the UTC default timezone,
+    HA's own globals — against machinery the static half of this
+    suite never runs. In a harness venv that errored every static
+    test: the 2026-12-30 verifier run measured 107 errors and 0
+    failures, one per test outside test_init.py. tests/conftest.py
+    must redefine each of those names as an autouse fixture behind
+    the harness-import guard — a no-op for the static modules, the
+    plugin's real body handed back to test_init.py, the one module
+    that runs inside Home Assistant."""
+    tree = ast.parse(
+        (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8"))
+
+    # The guard: `if _phcc is not None:` — the block only exists in a
+    # venv that imported the harness plugin.
+    guarded = [node for node in ast.walk(tree)
+               if isinstance(node, ast.If)
+               and isinstance(node.test, ast.Compare)
+               and isinstance(node.test.left, ast.Name)
+               and node.test.left.id == "_phcc"]
+    assert guarded, (
+        "tests/conftest.py must shadow the harness fixtures only when "
+        "the harness plugin was imported (if _phcc is not None:)")
+
+    names = {"verify_cleanup", "configure_event_loop", "enable_event_loop_debug",
+             "skip_stop_scripts", "reset_globals"}
+    shadowed = {sub.name for node in guarded
+                for sub in ast.walk(node)
+                if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and sub.name in names}
+    missing = names - shadowed
+    assert not missing, (
+        f"tests/conftest.py must shadow every harness autouse fixture; "
+        f"missing {sorted(missing)}")
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name in names:
+            calls = [d for d in node.decorator_list
+                     if isinstance(d, ast.Call)
+                     and isinstance(d.func, ast.Attribute)
+                     and d.func.attr == "fixture"]
+            assert calls, f"{node.name} must stay a @pytest.fixture"
+            assert any(any(k.arg == "autouse"
+                           and isinstance(k.value, ast.Constant)
+                           and k.value.value is True
+                           for k in d.keywords) for d in calls), (
+                f"the shadow for {node.name} must be autouse, or it "
+                "replaces nothing")
+
+    # The one exception: test_init.py gets the plugin's real bodies
+    # back, so the four Home Assistant tests keep the harness checks.
+    delegated = {c.value for node in guarded for c in ast.walk(node)
+                 if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+    assert "test_init.py" in delegated, (
+        "the shadow must hand the plugin's fixture bodies back to "
+        "test_init.py, the module that runs inside Home Assistant")
