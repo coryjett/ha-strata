@@ -126,18 +126,22 @@ except ImportError:
 # — unlike cutting the body from a pytest_fixture_setup hook — never
 # pulls in the wrapper machinery that hangs off the request itself.
 # The discriminator is the owning module, not a list of names: every
-# function-scoped fixture the plugin defines is covered, including
-# any its next release adds. test_init.py, the one module that runs
-# inside Home Assistant, gets the plugin's real bodies untouched.
+# autouse function-scoped fixture the plugin defines is covered,
+# including any its next release adds; a fixture a static test asks
+# for by name is its own choice and stays. test_init.py, the one
+# module that runs inside Home Assistant, gets the plugin's real
+# bodies untouched.
 if _phcc is not None:
 
     def _plugin_policed(name, fixtureinfo):
-        """True if `name` resolves, for this item's fixtureinfo, to a
-        function-scoped fixture defined by the harness plugin. The
-        last entry of name2fixturedefs is the one that wins for the
-        item; only function-scoped fixtures police a single test —
+        """True if `name` resolves, for this item's fixtureinfo, to an
+        autouse function-scoped fixture defined by the harness plugin.
+        The last entry of name2fixturedefs is the one that wins for
+        the item; only function-scoped fixtures police a single test —
         the session- and module-scoped ones are global plumbing
-        shared with test_init.py and stay."""
+        shared with test_init.py and stay. Only the autouse ones:
+        a fixture a test requested by name is the test's own choice,
+        and pruning it would silently strip the test's argument."""
         fixturedefs = fixtureinfo.name2fixturedefs.get(name)
         if not fixturedefs:
             return False
@@ -145,6 +149,7 @@ if _phcc is not None:
         return (
             getattr(fixturedef.func, "__module__", None) == _phcc.__name__
             and fixturedef.scope == "function"
+            and fixturedef._autouse
         )
 
     def pytest_collection_modifyitems(items):

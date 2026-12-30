@@ -344,9 +344,9 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
     already cut off at the body from a tryfirst pytest_fixture_setup
     hook, which is why cutting bodies is not enough: the request
     itself pulls in the rest. tests/conftest.py must prune every
-    function-scoped fixture the plugin module defines out of each
-    static item's fixture closure (names_closure), discriminating on
-    the fixture's owning module rather than a list of names, with
+    autouse function-scoped fixture the plugin module defines out of
+    each static item's fixture closure (names_closure), discriminating
+    on the fixture's owning module rather than a list of names, with
     test_init.py — the one module that runs inside Home Assistant —
     as the only exception."""
     conftest_src = (ROOT / "tests" / "conftest.py").read_text(
@@ -394,6 +394,12 @@ def test_tests_conftest_skips_the_harness_plugin_fixtures():
     assert ("scope == 'function'" in src or 'scope == "function"' in src), (
         "the fix must prune only function-scoped plugin fixtures; "
         "session- and module-scoped ones are shared with test_init.py")
+    # Only the autouse ones: a fixture a static test requests by name
+    # is the test's own choice, and pruning it would silently strip
+    # the test's argument.
+    assert "_autouse" in src, (
+        "the fix must prune only the plugin's autouse fixtures, not "
+        "ones a static test requested by name")
     # The one exception, and the two mechanisms that measured still
     # failing in the harness venv must not come back: redefining the
     # plugin's autouse names as no-op fixtures (five names cannot
