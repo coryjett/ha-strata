@@ -11,9 +11,9 @@ module; re-exported here so it resolves for every test module under
 tests/. The tests that need it — test_init.py's — request it by name;
 deliberately not autouse, because the harness's fixture depends on
 ``hass`` and an autouse wiring would drag a full Home Assistant
-through the static checks (test_ha_glue.py, test_packaging.py,
-test_workflows.py, test_strata_client.py, test_example_dashboard.py),
-which never touch it.
+through the static checks (test_ha_glue.py, test_model_default.py,
+test_packaging.py, test_workflows.py, test_strata_client.py,
+test_example_dashboard.py), which never touch it.
 
 The import is guarded for the reason test_workflows.py gives for
 banning a module-level ``import yaml``: a module-level import of a

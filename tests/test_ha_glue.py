@@ -7,8 +7,9 @@ static, or — where behaviour is the point — run the shipped functions
 with stubbed Home Assistant plumbing, the pattern
 test_model_default.py shares. They cover what is checkable without
 it: the manifest's keys, that every .py parses,
-that strings.json and translations/en.json parse and carry the
-config-flow errors and a name for every sensor description, that
+that custom_components/strata/strings.json and that package's
+translations/en.json parse and carry the config-flow errors and a
+name for every sensor description, that
 const.DOMAIN is the manifest domain, that the options flow names both
 Assist endpoint choices, that both API key fields are password
 selectors and an emptied options field clears instead of restoring
